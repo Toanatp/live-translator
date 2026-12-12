@@ -188,6 +188,11 @@ logger = logging.getLogger(__name__)
 warnings.filterwarnings("ignore", category=UserWarning, module="pydantic")
 
 app = FastAPI()
+if __package__:
+    from .dual_room import router as dual_router
+else:
+    from dual_room import router as dual_router
+app.include_router(dual_router)
 
 static_dir = Path(__file__).parent / "static"
 app.mount("/static", StaticFiles(directory=static_dir), name="static")
@@ -495,6 +500,7 @@ async def websocket_endpoint(
     target: str = "ja",
     simul: bool = False,
     convo: bool = False,
+    dual_ready: bool = False,
 ) -> None:
     """WebSocket endpoint bridging browser audio to a Gemini Live session."""
     logger.info(
@@ -993,6 +999,8 @@ async def websocket_endpoint(
                         await _send_audio(session, bytes(audio))
 
                 current_session = session
+                if dual_ready:
+                    await websocket.send_text(json.dumps({"dualReady": True, "author": AUTHOR}))
                 retry_backoff = RETRY_BACKOFF_INIT
 
                 go_away_event = asyncio.Event()
