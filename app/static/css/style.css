@@ -119,6 +119,79 @@ h1 {
   background: #e8eaed;
 }
 
+.custom-select-trigger.is-auto-detected {
+  border-color: rgba(66, 133, 244, 0.45);
+  background: rgba(66, 133, 244, 0.07);
+  color: #1967d2;
+  font-weight: 500;
+}
+
+.guest-actions:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.new-guest-btn {
+  height: 32px;
+  padding: 0 0.55rem;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--input-bg);
+  color: #5f6368;
+  white-space: nowrap;
+}
+
+.new-guest-btn:hover {
+  background: #e8eaed;
+  color: #202124;
+}
+
+.guest-lock-btn {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  background: var(--input-bg);
+  color: #5f6368;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.guest-lock-btn.hidden {
+  display: none;
+}
+
+.guest-lock-btn::before {
+  content: "";
+  width: 15px;
+  height: 15px;
+  background-color: currentColor;
+  --lock-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cg fill='none' stroke='%23000' stroke-linecap='round' stroke-linejoin='round' stroke-width='2'%3E%3Crect width='18' height='11' x='3' y='11' rx='2' ry='2'/%3E%3Cpath d='M7 11V7a5 5 0 0 1 9.9-1'/%3E%3C/g%3E%3C/svg%3E");
+  -webkit-mask: var(--lock-icon) center / contain no-repeat;
+  mask: var(--lock-icon) center / contain no-repeat;
+}
+
+.guest-lock-btn:hover {
+  background: #e8eaed;
+  color: #202124;
+}
+
+.guest-lock-btn.is-locked {
+  border-color: rgba(66, 133, 244, 0.5);
+  background: rgba(66, 133, 244, 0.12);
+  color: #1967d2;
+}
+
+.guest-lock-btn.is-locked::before {
+  --lock-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cg fill='none' stroke='%23000' stroke-linecap='round' stroke-linejoin='round' stroke-width='2'%3E%3Crect width='18' height='11' x='3' y='11' rx='2' ry='2'/%3E%3Cpath d='M7 11V7a5 5 0 0 1 10 0v4'/%3E%3C/g%3E%3C/svg%3E");
+}
+
 .custom-select-dropdown {
   display: none;
   position: absolute;
@@ -783,8 +856,10 @@ button {
   .bubble { max-width: 85%; }
   .input-container { padding: 0.75rem 1rem 1rem; }
   .input-wrapper { width: 100%; flex-direction: column; }
+  .language-selector { flex-wrap: wrap; justify-content: center; }
   .av-controls button { width: 100%; }
   .toggle-console-btn, .mic-status-pill, .audio-test-btn { width: auto; }
+  .guest-lock-btn { width: 32px; }
 }
 
 /* Glossary modal */
@@ -991,6 +1066,8 @@ button {
   gap: 0.25rem;
   margin-bottom: 1rem;
 }
+
+.audio-setting[hidden] { display: none; }
 
 .audio-setting label {
   font-weight: 500;

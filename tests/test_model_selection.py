@@ -46,6 +46,7 @@ class ModelSelectionTest(unittest.TestCase):
         self.assertIn("gemini-4-live-translate", data["simulModels"])
         self.assertIn("gemini-3.5-live-translate-preview", data["simulModels"])
         self.assertEqual(data["simulGlossaryModels"], ["gemini-4-live-translate"])
+        self.assertEqual(data["simulSpeakerMatchModels"], ["gemini-4-live-translate"])
 
     def test_conversation_default_and_gemini_4_live_upgrade(self):
         # 1. Default conversation keeps gemini-3.1-flash-live-preview
@@ -98,6 +99,42 @@ class ModelSelectionTest(unittest.TestCase):
         call_35 = self.captured_calls[-1]
         self.assertEqual(call_35["model"], "gemini-3.5-live-translate-preview")
         self.assertIsNone(call_35["config"].system_instruction)
+
+    def test_speaker_matching_and_professional_style_follow_model_capabilities(self):
+        cases = [
+            ("simul=true", "gemini-4-live-translate", None, True),
+            ("simul=true", "gemini-3.5-live-translate-preview", "Charon", False),
+            ("convo=true&source=auto", "gemini-4-live", "Charon", True),
+        ]
+        for query, model, expected_voice, supports_style in cases:
+            with self.subTest(model=model):
+                self.ready.clear()
+                with TestClient(app).websocket_connect(f"/ws/u/style?target=vi&{query}") as ws:
+                    ws.send_json({
+                        "glossary": [], "model": model, "voice": "Charon",
+                        "matchSpeaker": True, "translationStyle": "professional",
+                    })
+                    self.assertTrue(self.ready.wait(5))
+                cfg = self.captured_calls[-1]["config"]
+                if expected_voice is None:
+                    self.assertIsNone(cfg.speech_config)
+                else:
+                    self.assertEqual(
+                        cfg.speech_config.voice_config.prebuilt_voice_config.voice_name, expected_voice,
+                    )
+                if supports_style:
+                    self.assertIn("polite, professional register", cfg.system_instruction.parts[0].text)
+                    self.assertIn("prices, dates, and commitments", cfg.system_instruction.parts[0].text)
+                else:
+                    self.assertIsNone(cfg.system_instruction)
+
+    def test_default_voice_and_neutral_style_are_preserved(self):
+        with TestClient(app).websocket_connect("/ws/u/preset?target=vi&simul=true") as ws:
+            ws.send_json({"glossary": [], "voice": "Charon", "matchSpeaker": "true", "translationStyle": "unknown"})
+            self.assertTrue(self.ready.wait(5))
+        cfg = self.captured_calls[-1]["config"]
+        self.assertEqual(cfg.speech_config.voice_config.prebuilt_voice_config.voice_name, "Charon")
+        self.assertIsNone(cfg.system_instruction)
 
     def test_vad_pause_presets_manual_ptt_and_interrupted_envelope(self):
         # 1. Default conversation uses 'natural' (END_SENSITIVITY_LOW, 1100ms)

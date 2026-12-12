@@ -66,6 +66,12 @@ Good for a two-way meeting, an interview, or a conversation at a booth.
 - One voice speaks both sides of the conversation.
 - If someone speaks a *third* language, it comes out in the second of your two languages — the one on the right. A bystander at a booth speaking French, in an English/Japanese session, is translated into Japanese rather than English ([why](#speech-in-a-third-language)).
 
+### Auto-detect in Conversation
+
+Choose **Auto-detect** on one side and your own language on the other, for example **Vietnamese**. The guest's speech is translated into your language. Your replies use the latest language detected for the guest. The initial reply language is English, or Vietnamese if your own language is English.
+
+The Auto-detect label shows the guest's current language. Short acknowledgments such as “OK” leave that language in place. Use the lock button to keep a specific guest language, or choose **New guest** to start fresh while keeping the previous messages on screen.
+
 ### Simultaneous Translation
 
 Switch on **Simul** for one-way translation: whatever the microphone hears, in whatever language, comes out in the single language you choose. There is no source language to set, so that dropdown disappears.
@@ -91,7 +97,9 @@ Toggle **Push to Talk** on the right to switch from always-on to manual control.
 
 Click **Voice & Audio** in the header to choose your microphone, your speaker, and the **voice** that reads the translation — 30 to pick from, each labelled with its character (`Kore — Firm`, `Sulafat — Warm`). All three are remembered by your browser.
 
-Microphone and speaker changes take effect straight away. Changing the voice restarts the session, which clears the transcript.
+Microphone and speaker changes take effect straight away. Choose **Neutral & clear** or **Polite & professional** under **Translation style** in Conversation or Simul with Gemini 4 Live Translate. In the same Simul model, **Match speaker** follows the incoming speaker's pitch, pacing, and tone. **Preset voice** remains the default.
+
+Apply voice or style changes to open a new Live session with the current language settings. Messages already on screen stay visible.
 
 The app remembers every microphone and speaker you have chosen, in order of preference, and always uses the best one currently plugged in. Unplug your headset mid-session and it drops to your next favourite rather than to whatever the system picks. Plug it back in and it takes over again. Choosing **System Default** clears the list — that is read as "stop managing this for me".
 

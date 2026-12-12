@@ -121,8 +121,24 @@
             <select id="simulModelSelect"></select>
           </div>
           <div class="audio-setting">
-            <label for="voiceSelect">Translation voice</label>
+            <label for="voiceModeSelect">Voice mode</label>
+            <select id="voiceModeSelect" aria-describedby="voiceModeHint">
+              <option value="preset">Preset voice</option>
+              <option value="match">Match speaker</option>
+            </select>
+            <span class="audio-subnote" id="voiceModeHint"></span>
+          </div>
+          <div class="audio-setting" id="presetVoiceSetting">
+            <label for="voiceSelect">Preset voice</label>
             <select id="voiceSelect"></select>
+          </div>
+          <div class="audio-setting">
+            <label for="translationStyleSelect">Translation style</label>
+            <select id="translationStyleSelect" aria-describedby="translationStyleHint">
+              <option value="neutral">Neutral &amp; clear</option>
+              <option value="professional">Polite &amp; professional</option>
+            </select>
+            <span class="audio-subnote" id="translationStyleHint" hidden>Style guidance is available in Conversation and with Gemini 4 Live Translate.</span>
           </div>
           <div class="audio-setting">
             <label for="pausePresetSelect">Pause tolerance (Conversation)</label>
@@ -178,6 +194,10 @@
                 <button class="custom-select-trigger" id="targetLangTrigger">Japanese (日本語)</button>
                 <div class="custom-select-dropdown" id="targetLangDropdown"></div>
                 <input type="hidden" id="targetLang" value="ja">
+              </div>
+              <div class="guest-actions" id="guestActions" hidden>
+                <button type="button" id="guestLangLockBtn" class="guest-lock-btn hidden" aria-label="Lock guest language" aria-pressed="false" title="Lock detected guest language"></button>
+                <button type="button" id="newGuestBtn" class="new-guest-btn">New guest</button>
               </div>
             </div>
             <!-- Input and output each get their own button, side by side, so

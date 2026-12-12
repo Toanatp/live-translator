@@ -2,9 +2,13 @@
 
 import csv
 import os
+import re
 from pathlib import Path
 
-POPULAR_LANGUAGES = ["en", "ja", "zh", "es", "fr", "de", "pt", "ko", "hi", "ar"]
+AUTO_LANG_CODE = "auto"
+AUTO_LANG_LABEL = "Auto-detect"
+
+POPULAR_LANGUAGES = ["en", "vi", "ja", "zh", "ko", "ru", "es", "fr", "de", "pt", "hi", "ar"]
 
 LANGUAGES = {
     "af": "Afrikaans",
@@ -365,7 +369,7 @@ SIMUL_LANGUAGES = {
 }
 
 SIMUL_POPULAR_LANGUAGES = [
-    "en", "ja", "zh-Hans", "es", "fr", "de", "pt-BR", "ko", "hi", "ar",
+    "en", "vi", "ja", "zh-Hans", "ko", "ru", "es", "fr", "de", "pt-BR", "hi", "ar",
 ]
 
 _SIMUL_CODE_MAP = {
@@ -468,31 +472,38 @@ def _glossary_section_bidi(entries: list[GlossaryEntry]) -> str:
 def build_simul_instruction(
     target_lang: str = "ja",
     glossary_entries: list[GlossaryEntry] | None = None,
+    *,
+    style_guidance: str = "",
 ) -> str | None:
     """Build a translation-scoped system instruction for Simul models that support it.
 
     Live Translate models accept terminology, tone, and register guidance in
     system_instruction, while TranslationConfig handles target language routing
-    and echo suppression. Returns None when the glossary is empty.
+    and echo suppression. Returns None when both forms of guidance are absent.
     """
     entries = (
         glossary_entries if glossary_entries is not None else load_default_glossary()
     )
-    if not entries:
+    if not entries and not style_guidance:
         return None
     target_code = simul_language_code(target_lang)
     target_name = SIMUL_LANGUAGES.get(target_code) or LANGUAGES.get(
         target_lang, target_lang
     )
-    lines = "\n".join(f"- {src} ↔ {tgt}" for src, tgt, _ in entries)
-    return (
+    sections = [
         f"You are translating live speech into {target_name}, preserving the "
-        f"speaker's natural tone and clarity.\n\n"
-        f"Follow this glossary for specific terms (match case-insensitively; "
-        f"when you hear either side of a pair, use the appropriate "
-        f"{target_name} form in your translation):\n"
-        + lines
-    )
+        "speaker's natural tone and clarity."
+    ]
+    if style_guidance:
+        sections.append(style_guidance)
+    if entries:
+        lines = "\n".join(f"- {src} ↔ {tgt}" for src, tgt, _ in entries)
+        sections.append(
+            "Follow this glossary for specific terms (match case-insensitively; "
+            "when you hear either side of a pair, use the appropriate "
+            f"{target_name} form in your translation):\n{lines}"
+        )
+    return "\n\n".join(sections)
 
 
 def build_conversation_instruction(
@@ -535,3 +546,172 @@ def build_conversation_instruction(
         + _ECHO_GUARD
         + _glossary_section_bidi(entries)
     )
+
+
+def build_auto_conversation_instruction(
+    base_lang: str = "vi",
+    fallback_guest_lang: str | None = None,
+    glossary_entries: list[GlossaryEntry] | None = None,
+) -> str:
+    """Translate guest speech into the base language and use the server's reply language."""
+    base_name = LANGUAGES.get(base_lang, base_lang)
+    default_code = (
+        fallback_guest_lang
+        if fallback_guest_lang and fallback_guest_lang in LANGUAGES and fallback_guest_lang != base_lang
+        else ("vi" if base_lang == "en" else "en")
+    )
+    fallback_name = LANGUAGES.get(default_code, default_code)
+    entries = (
+        glossary_entries if glossary_entries is not None else load_default_glossary()
+    )
+    return (
+        f"You are a real-time, two-way interpreter between a {base_name} speaker "
+        f"and a guest who may speak any language.\n"
+        f"Follow these two routing rules strictly on every spoken utterance:\n"
+        f"1. Utterance NOT in {base_name} (guest speaking): Immediately speak its "
+        f"translation in {base_name}, whenever the guest switches languages.\n"
+        f"2. Utterance IN {base_name} (host speaking): Always translate "
+        f"{base_name} into {fallback_name}. The app sets this reply language "
+        f"for this audio stream. Keep it fixed regardless of previous utterances. "
+        f"Judge by the grammar and language of the sentence as a whole: brand "
+        f"names, model numbers, or English technical loanwords embedded inside a "
+        f"{base_name} sentence (such as 'Soft OLED', 'iPhone 15', 'Face ID') are "
+        f"still {base_name} speech and must be translated into {fallback_name}.\n"
+        f"Output only the translation itself and nothing else — never announce, "
+        f"label, or comment on which language you detected, never answer questions "
+        f"as an assistant, and never repeat translations from earlier turns. "
+        f"Preserve the speaker's natural tone and urgency. "
+        + _ECHO_GUARD
+        + _glossary_section_bidi(entries)
+    )
+
+
+# --- Fast guest-language tracking & short-filler filtering helpers ---
+
+_VI_UNIQUE_CHARS = re.compile(
+    r"[ăâđêôơưĂÂĐÊÔƠƯ\u1ea0-\u1ef9]"
+)
+_VI_COMMON_WORDS = {
+    "anh", "chị", "em", "dạ", "vâng", "không", "được", "của", "này", "thì",
+    "là", "có", "cho", "máy", "màn", "hình", "giá", "bảo", "hành", "nhé", "ạ",
+}
+_HANGUL_RE = re.compile(r"[\uac00-\ud7af\u3130-\u318f]")
+_KANA_RE = re.compile(r"[\u3040-\u309f\u30a0-\u30ff]")
+_HAN_RE = re.compile(r"[\u4e00-\u9fff]")
+_THAI_RE = re.compile(r"[\u0e00-\u0e7f]")
+_LAO_RE = re.compile(r"[\u0e80-\u0eff]")
+_KHMER_RE = re.compile(r"[\u1780-\u17ff]")
+_MYANMAR_RE = re.compile(r"[\u1000-\u109f]")
+_GREEK_RE = re.compile(r"[\u0370-\u03ff]")
+_HEBREW_RE = re.compile(r"[\u0590-\u05ff]")
+_ARMENIAN_RE = re.compile(r"[\u0530-\u058f]")
+_GEORGIAN_RE = re.compile(r"[\u10a0-\u10ff]")
+_CYRILLIC_RE = re.compile(r"[\u0400-\u04ff]")
+_UKRAINIAN_UNIQUE_RE = re.compile(r"[іїєґІЇЄҐ]")
+_NON_SPACE_SCRIPT_RE = re.compile(
+    r"[\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af\u0e00-\u0eff\u1780-\u17ff\u1000-\u109f]"
+)
+_PUNCT_STRIP_RE = re.compile(r"[^\w\s\u00c0-\uffff]", re.UNICODE)
+
+_FILLER_PHRASES = {
+    "ok", "okay", "yes", "yeah", "yep", "no", "nope", "sure", "good", "fine",
+    "alright", "all right", "thank you", "thanks", "thank you very much",
+    "thanks a lot", "ok thank you", "okay thank you", "ok thanks",
+    "yes thank you", "yes please", "no thanks", "no thank you",
+    "sorry", "excuse me", "hello", "hi", "hey", "bye", "goodbye",
+}
+_FILLER_TOKENS = {
+    "ok", "okay", "yes", "yeah", "yep", "no", "nope", "thank", "thanks", "you",
+    "very", "much", "sorry", "hello", "hi", "hey", "bye", "goodbye", "please",
+    "sure", "good", "fine", "alright", "uh", "um", "hmm", "ah", "oh",
+}
+
+
+def looks_like_vietnamese(text: str) -> bool:
+    """Fast heuristic to recognize Vietnamese utterances (including tech loanwords)."""
+    if not text:
+        return False
+    if len(_VI_UNIQUE_CHARS.findall(text)) >= 2:
+        return True
+    cleaned = _PUNCT_STRIP_RE.sub(" ", text.lower())
+    words = cleaned.split()
+    if not words:
+        return False
+    if _VI_UNIQUE_CHARS.search(text) and any(w in _VI_COMMON_WORDS for w in words):
+        return True
+    vi_hits = sum(1 for w in words if w in _VI_COMMON_WORDS)
+    return vi_hits >= 2 and vi_hits / len(words) >= 0.3
+
+
+def detect_script_language(text: str) -> str | None:
+    """Zero-latency language detection for unambiguous writing systems.
+
+    Returns a key from LANGUAGES when the script uniquely identifies the language,
+    or None when multi-language scripts (Latin, Cyrillic, Arabic, Devanagari)
+    need model classification.
+    """
+    if not text or not text.strip():
+        return None
+    if looks_like_vietnamese(text):
+        return "vi"
+    if len(_HANGUL_RE.findall(text)) >= 2:
+        return "ko"
+    if len(_KANA_RE.findall(text)) >= 1:
+        return "ja"
+    if len(_HAN_RE.findall(text)) >= 2:
+        return "zh"
+    if len(_THAI_RE.findall(text)) >= 2:
+        return "th"
+    if len(_LAO_RE.findall(text)) >= 2:
+        return "lo"
+    if len(_KHMER_RE.findall(text)) >= 2:
+        return "km"
+    if len(_MYANMAR_RE.findall(text)) >= 2:
+        return "my"
+    if len(_GREEK_RE.findall(text)) >= 2:
+        return "el"
+    if len(_HEBREW_RE.findall(text)) >= 2:
+        return "iw"
+    if len(_ARMENIAN_RE.findall(text)) >= 2:
+        return "hy"
+    if len(_GEORGIAN_RE.findall(text)) >= 2:
+        return "ka"
+    return None
+
+
+def fallback_cyrillic_language(text: str) -> str | None:
+    """Offline fallback for Cyrillic text when fast text model classification is unavailable."""
+    if len(_CYRILLIC_RE.findall(text)) < 3:
+        return None
+    if _UKRAINIAN_UNIQUE_RE.search(text):
+        return "uk"
+    return "ru"
+
+
+def should_consider_guest_switch(text: str, current_guest_lang: str | None) -> bool:
+    """Return True if *text* is substantive enough to establish or switch guest language.
+
+    When *current_guest_lang* is already set (e.g. 'ru'), brief 1-3 word universal
+    fillers ('OK, thank you', 'Yes') and fragments shorter than 4 words (or 5 CJK/
+    script characters) are ignored so the guest's language does not flip back to
+    English on casual acknowledgments.
+    """
+    if not text or not text.strip():
+        return False
+    cleaned = " ".join(_PUNCT_STRIP_RE.sub(" ", text.lower()).split())
+    if not cleaned:
+        return False
+
+    tokens = cleaned.split()
+    cjk_like_count = len(_NON_SPACE_SCRIPT_RE.findall(text))
+
+    if current_guest_lang:
+        if cleaned in _FILLER_PHRASES:
+            return False
+        if len(tokens) <= 3 and cjk_like_count == 0 and all(t in _FILLER_TOKENS for t in tokens):
+            return False
+        # Require a full clause/sentence to switch away from an established language.
+        return len(tokens) >= 4 or cjk_like_count >= 5
+
+    # First detection of the session: accept shorter greetings ("안녕하세요", "Bonjour...").
+    return len(tokens) >= 2 or cjk_like_count >= 2 or len(cleaned) >= 6

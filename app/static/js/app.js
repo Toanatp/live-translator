@@ -64,8 +64,13 @@ let convoMode = !simulMode;
 const CONVO_MODEL_KEY = "live-translator.model.convo";
 const SIMUL_MODEL_KEY = "live-translator.model.simul";
 const PAUSE_PRESET_KEY = "live-translator.vad.pausePreset";
+const VOICE_KEY = "live-translator.voice";
+const VOICE_MODE_KEY = "live-translator.voiceMode";
+const TRANSLATION_STYLE_KEY = "live-translator.translationStyle";
 let simulGlossaryModels = new Set(["gemini-4-live-translate"]);
+let simulSpeakerMatchModels = new Set();
 let activeSessionModel = "";
+let activeVoiceSettings = null;
 let activePausePreset = "";
 let activeManualVad = false;
 let pttActivityOpen = false;
@@ -74,6 +79,16 @@ const simulModelSelect = document.getElementById("simulModelSelect");
 const convoModelBadge = document.getElementById("convoModelBadge");
 const simulModelBadge = document.getElementById("simulModelBadge");
 const pausePresetSelect = document.getElementById("pausePresetSelect");
+const voiceModeSelect = document.getElementById("voiceModeSelect");
+const voiceSelect = document.getElementById("voiceSelect");
+const translationStyleSelect = document.getElementById("translationStyleSelect");
+const guestActions = document.getElementById("guestActions");
+const guestLangLockBtn = document.getElementById("guestLangLockBtn");
+const newGuestBtn = document.getElementById("newGuestBtn");
+let autoDetectCode = "auto";
+let autoDetectLabel = "Auto-detect";
+let detectedGuestLang = null; // { code, name } | null
+let guestLangLocked = false;
 
 const sourceLangSelect = document.getElementById("sourceLang");
 const targetLangSelect = document.getElementById("targetLang");
@@ -155,7 +170,10 @@ function populateDropdown(hiddenInput, trigger, dropdown, selectedCode, language
       dropdown.classList.remove("open");
       // Runs before the reconnect so the session opens on the corrected pair
       // rather than on one the UI is about to move away from.
+      detectedGuestLang = null;
+      guestLangLocked = false;
       separateLanguages(hiddenInput, previous);
+      syncAutoDetectUi();
       reconnectWithNewLanguage();
     });
     dropdown.appendChild(div);
@@ -221,6 +239,11 @@ function rebuildTargetDropdown(preferred) {
   const codes = simulMode ? simulAllCodes : agentAllCodes;
   const mapTable = simulMode ? AGENT_TO_SIMUL : SIMUL_TO_AGENT;
   let current = preferred ?? targetLangSelect.value;
+  // Simul requires a concrete target language; if Conversation had Auto-detect
+  // on the right side, carry over the concrete language from the left side.
+  if (simulMode && current === autoDetectCode && sourceLangSelect.value in langs) {
+    current = sourceLangSelect.value;
+  }
   if (!(current in langs) && current in mapTable) current = mapTable[current];
   populateDropdown(
     targetLangSelect, document.getElementById("targetLangTrigger"),
@@ -269,7 +292,7 @@ function separateLanguages(changedInput, previousCode) {
   // that differs is as good a choice as any.
   const replacement = previousCode && previousCode !== changedInput.value
     ? previousCode
-    : agentPopular.find((c) => c !== changedInput.value && c in agentLangs);
+    : agentPopular.find((c) => c !== autoDetectCode && c !== changedInput.value && c in agentLangs);
   if (!replacement) return false;
   setLangDropdown(other, replacement);
   return true;
@@ -288,8 +311,12 @@ async function loadLanguages() {
   if (Array.isArray(data.simulGlossaryModels)) {
     simulGlossaryModels = new Set(data.simulGlossaryModels);
   }
+  simulSpeakerMatchModels = new Set(data.simulSpeakerMatchModels || []);
 
   populateVoiceSelect(data.voices, data.defaultVoice);
+  if (activeVoiceSettings && !activeVoiceSettings.voice && data.defaultVoice) {
+    activeVoiceSettings.voice = data.defaultVoice;
+  }
   populateModelSelect(
     convoModelSelect,
     data.agentModels || (data.model ? { [data.model]: "Default" } : null),
@@ -311,10 +338,13 @@ async function loadLanguages() {
   }
   updateModelBadges();
   updateGlossarySimulNote();
+  syncVoiceSettings();
 
-  agentLangs = data.languages;
-  agentPopular = data.popular;
-  agentAllCodes = Object.keys(agentLangs).sort((a, b) => agentLangs[a].localeCompare(agentLangs[b]));
+  autoDetectCode = data.autoDetectCode || "auto";
+  autoDetectLabel = data.autoDetectLabel || "Auto-detect";
+  agentAllCodes = Object.keys(data.languages).sort((a, b) => data.languages[a].localeCompare(data.languages[b]));
+  agentLangs = { [autoDetectCode]: autoDetectLabel, ...data.languages };
+  agentPopular = [autoDetectCode, ...data.popular.filter((c) => c !== autoDetectCode)];
 
   simulLangs = data.simulLanguages;
   simulPopularList = data.simulPopular;
@@ -356,7 +386,10 @@ async function loadLanguages() {
     (getActiveModeModel() && getActiveModeModel() !== activeSessionModel)
   ) {
     reconnectWithNewLanguage();
+  } else if (voiceSettingsChanged()) {
+    reconnectWithNewLanguage({ preserveMessages: true });
   }
+  syncAutoDetectUi();
   refreshSessionStatus();
 }
 loadLanguages();
@@ -523,11 +556,12 @@ let connectingMsg = null;
 // WebSocket handlers
 function connectWebsocket() {
   const ws_url = getWebSocketUrl();
-  websocket = new WebSocket(ws_url);
+  const socket = new WebSocket(ws_url);
+  websocket = socket;
   if (connectingMsg) connectingMsg.remove();
   connectingMsg = addSystemMessage("Connecting...");
 
-  websocket.onopen = function () {
+  socket.onopen = function () {
     updateConnectionStatus("connected");
     overlayChannel.postMessage({ type: "connected" });
     if (connectingMsg) {
@@ -536,23 +570,41 @@ function connectWebsocket() {
     }
     startAudioButton.disabled = startingAudio;
     pttToggle.disabled = false;
-    // First message must be the setup payload (carries the per-browser
-    // glossary, output voice, selected model, and VAD pause/PTT configuration).
-    activeVoice = getVoice();
+    // First message carries the browser's Live session settings.
+    activeVoiceSettings = getVoiceSettings();
     const chosenModel = getActiveModeModel();
     activeSessionModel = chosenModel || (simulMode ? window._simulModelName : window._modelName) || "";
     activePausePreset = getPausePreset();
     activeManualVad = Boolean(pttMode && !simulMode);
     pttActivityOpen = false;
-    const setupPayload = { glossary: getGlossary(), voice: activeVoice };
+    const setupPayload = { glossary: getGlossary(), ...activeVoiceSettings };
     if (chosenModel) setupPayload.model = chosenModel;
     if (activePausePreset) setupPayload.pausePreset = activePausePreset;
     if (activeManualVad) setupPayload.manualVad = true;
-    websocket.send(JSON.stringify(setupPayload));
+    if (isAutoConversation() && detectedGuestLang && detectedGuestLang.code) {
+      if (guestLangLocked) {
+        setupPayload.lockedGuestLang = detectedGuestLang.code;
+      } else {
+        setupPayload.initialGuestLang = detectedGuestLang.code;
+      }
+    }
+    socket.send(JSON.stringify(setupPayload));
   };
 
-  websocket.onmessage = function (event) {
+  socket.onmessage = function (event) {
     const serverMsg = JSON.parse(event.data);
+
+    if (serverMsg.detectedGuestLang && serverMsg.detectedGuestLang.code) {
+      const prevCode = detectedGuestLang && detectedGuestLang.code;
+      const next = serverMsg.detectedGuestLang;
+      detectedGuestLang = { code: next.code, name: next.name || next.code };
+      guestLangLocked = Boolean(next.locked);
+      syncAutoDetectUi();
+      refreshSessionStatus();
+      if (prevCode && prevCode !== next.code) {
+        addSystemMessage(`Switched guest language to ${detectedGuestLang.name}`);
+      }
+    }
 
     // Handle input transcription (user's spoken words). Do not lock out later
     // chunks after an intermediate `finished: true` — multi-clause utterances
@@ -678,7 +730,7 @@ function connectWebsocket() {
     }
   };
 
-  websocket.onclose = function () {
+  socket.onclose = function () {
     if (simulIdleTimer) { clearTimeout(simulIdleTimer); simulIdleTimer = null; }
     updateConnectionStatus("disconnected");
     overlayChannel.postMessage({ type: "disconnected" });
@@ -686,10 +738,12 @@ function connectWebsocket() {
     pttToggle.disabled = true;
     if (connectingMsg) connectingMsg.remove();
     connectingMsg = addSystemMessage("Connecting...");
-    setTimeout(() => { connectWebsocket(); }, 5000);
+    setTimeout(() => {
+      if (websocket === socket) connectWebsocket();
+    }, 5000);
   };
 
-  websocket.onerror = function (e) {
+  socket.onerror = function () {
     updateConnectionStatus("disconnected");
   };
 }
@@ -706,15 +760,105 @@ function flushPlaybackBuffer() {
   }
 }
 
+function isAutoConversation() {
+  return (
+    !simulMode &&
+    (sourceLangSelect.value === autoDetectCode ||
+      targetLangSelect.value === autoDetectCode)
+  );
+}
+
+function shortLanguageLabel(fullName) {
+  if (!fullName) return "";
+  return fullName.replace(/\s*\([^)]*\)\s*$/, "").trim() || fullName;
+}
+
+function syncAutoDetectUi() {
+  const srcTrigger = document.getElementById("sourceLangTrigger");
+  const tgtTrigger = document.getElementById("targetLangTrigger");
+  const srcIsAuto = !simulMode && sourceLangSelect.value === autoDetectCode;
+  const tgtIsAuto = !simulMode && targetLangSelect.value === autoDetectCode;
+  guestActions.hidden = !(srcIsAuto || tgtIsAuto);
+
+  if (srcTrigger) {
+    if (srcIsAuto && detectedGuestLang) {
+      srcTrigger.textContent = `Auto · ${shortLanguageLabel(detectedGuestLang.name)}`;
+      srcTrigger.title = `Detected guest language: ${detectedGuestLang.name}`;
+      srcTrigger.classList.add("is-auto-detected");
+    } else {
+      if (srcIsAuto) srcTrigger.textContent = autoDetectLabel;
+      srcTrigger.removeAttribute("title");
+      srcTrigger.classList.remove("is-auto-detected");
+    }
+  }
+
+  if (tgtTrigger) {
+    if (tgtIsAuto && detectedGuestLang) {
+      tgtTrigger.textContent = `Auto · ${shortLanguageLabel(detectedGuestLang.name)}`;
+      tgtTrigger.title = `Detected guest language: ${detectedGuestLang.name}`;
+      tgtTrigger.classList.add("is-auto-detected");
+    } else {
+      if (tgtIsAuto) tgtTrigger.textContent = autoDetectLabel;
+      tgtTrigger.removeAttribute("title");
+      tgtTrigger.classList.remove("is-auto-detected");
+    }
+  }
+
+  if (guestLangLockBtn) {
+    const showLock = Boolean((srcIsAuto || tgtIsAuto) && detectedGuestLang);
+    guestLangLockBtn.classList.toggle("hidden", !showLock);
+    guestLangLockBtn.classList.toggle("is-locked", guestLangLocked);
+    guestLangLockBtn.setAttribute("aria-pressed", String(guestLangLocked));
+    if (detectedGuestLang) {
+      guestLangLockBtn.title = guestLangLocked
+        ? `Locked to ${detectedGuestLang.name} — click to unlock dynamic Auto-detect`
+        : `Following guest language (${detectedGuestLang.name}) — click to lock`;
+      guestLangLockBtn.setAttribute("aria-label", guestLangLocked ? "Unlock guest language" : "Lock guest language");
+    }
+  }
+}
+
+if (guestLangLockBtn) {
+  guestLangLockBtn.addEventListener("click", () => {
+    if (!isAutoConversation() || !detectedGuestLang) return;
+    guestLangLocked = !guestLangLocked;
+    syncAutoDetectUi();
+    addSystemMessage(
+      guestLangLocked
+        ? `Locked guest language to ${detectedGuestLang.name}`
+        : "Unlocked — following guest language automatically"
+    );
+    reconnectWithNewLanguage({ preserveMessages: true });
+  });
+}
+
+newGuestBtn.addEventListener("click", () => {
+  if (!isAutoConversation()) return;
+  detectedGuestLang = null;
+  guestLangLocked = false;
+  syncAutoDetectUi();
+  addSystemMessage("Ready for a new guest");
+  reconnectWithNewLanguage({ preserveMessages: true });
+});
+
 function reconnectWithNewLanguage({ preserveMessages = false } = {}) {
   sessionId = "demo-session-" + Math.random().toString(36).substring(7);
   pttActivityOpen = false;
+  finalizeTurn();
+  if (!preserveMessages) {
+    detectedGuestLang = null;
+    guestLangLocked = false;
+    syncAutoDetectUi();
+  }
   flushPlaybackBuffer();
   updateConnectionStatus("connecting");
   startAudioButton.disabled = true;
   pttToggle.disabled = true;
   if (websocket) {
+    websocket.onopen = null;
+    websocket.onmessage = null;
     websocket.onclose = null;
+    websocket.onerror = null;
     websocket.close();
   }
   if (!preserveMessages) {
@@ -904,6 +1048,8 @@ function applySimulUi() {
   bidiIcon.style.display = simulMode ? "none" : "";
   updateGlossarySimulNote();
   updateModelBadges();
+  syncVoiceSettings();
+  syncAutoDetectUi();
 }
 applySimulUi();
 
@@ -1672,16 +1818,12 @@ function closeAudioModal() {
 document.getElementById("applyAudio").addEventListener("click", () => {
   closeAudioModal();
   updateGlossarySimulNote();
-  // Devices already switched when they were picked; voice, model, and VAD pause
-  // settings are baked into the Live session's setup config.
+  // Voice, model, and VAD settings are sent when opening a Live session.
   const desiredModel = getActiveModeModel();
   const desiredPause = getPausePreset();
-  const voiceChanged = getVoice() !== activeVoice;
   const modelChanged = Boolean(desiredModel && desiredModel !== activeSessionModel);
   const pauseChanged = Boolean(!simulMode && desiredPause && desiredPause !== activePausePreset);
-  if (voiceChanged || modelChanged) {
-    reconnectWithNewLanguage();
-  } else if (pauseChanged) {
+  if (voiceSettingsChanged() || modelChanged || pauseChanged) {
     reconnectWithNewLanguage({ preserveMessages: true });
   }
 });
@@ -1771,12 +1913,41 @@ if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) {
  * The voice is fixed for the lifetime of a Live session, so changing it takes
  * effect on the next connection.
  */
-const VOICE_KEY = "live-translator.voice";
-const voiceSelect = document.getElementById("voiceSelect");
-let activeVoice = null; // voice the current Live session was opened with
+function getVoiceSettings() {
+  const simulModel = getSimulModel() || window._simulModelName || "gemini-4-live-translate";
+  return {
+    voice: voiceSelect.value || localStorage.getItem(VOICE_KEY) || "",
+    matchSpeaker: simulMode && simulSpeakerMatchModels.has(simulModel)
+      && localStorage.getItem(VOICE_MODE_KEY) === "match",
+    translationStyle: (!simulMode || simulGlossaryModels.has(simulModel))
+      && localStorage.getItem(TRANSLATION_STYLE_KEY) === "professional" ? "professional" : "neutral",
+  };
+}
 
-function getVoice() {
-  return voiceSelect.value || localStorage.getItem(VOICE_KEY) || "";
+function voiceSettingsChanged() {
+  if (!activeVoiceSettings) return false;
+  const desired = getVoiceSettings();
+  return desired.translationStyle !== activeVoiceSettings.translationStyle
+    || desired.matchSpeaker !== activeVoiceSettings.matchSpeaker
+    || (!desired.matchSpeaker && desired.voice !== activeVoiceSettings.voice);
+}
+
+function syncVoiceSettings() {
+  const simulModel = getSimulModel() || window._simulModelName || "gemini-4-live-translate";
+  const supportsMatch = simulMode && simulSpeakerMatchModels.has(simulModel);
+  const supportsStyle = !simulMode || simulGlossaryModels.has(simulModel);
+  const { matchSpeaker, translationStyle } = getVoiceSettings();
+
+  voiceModeSelect.disabled = !supportsMatch;
+  voiceModeSelect.value = matchSpeaker ? "match" : "preset";
+  document.getElementById("voiceModeHint").textContent = supportsMatch
+    ? "Match speaker follows the pitch, pacing, and tone of the incoming voice."
+    : "Speaker matching is available in Simul with Gemini 4 Live Translate.";
+  document.getElementById("presetVoiceSetting").hidden = matchSpeaker;
+  voiceSelect.disabled = matchSpeaker;
+  translationStyleSelect.disabled = !supportsStyle;
+  translationStyleSelect.value = translationStyle;
+  document.getElementById("translationStyleHint").hidden = supportsStyle;
 }
 
 function populateVoiceSelect(voices, defaultVoice) {
@@ -1795,6 +1966,15 @@ function populateVoiceSelect(voices, defaultVoice) {
 
 voiceSelect.addEventListener("change", () => {
   localStorage.setItem(VOICE_KEY, voiceSelect.value);
+});
+
+voiceModeSelect.addEventListener("change", () => {
+  localStorage.setItem(VOICE_MODE_KEY, voiceModeSelect.value);
+  syncVoiceSettings();
+});
+
+translationStyleSelect.addEventListener("change", () => {
+  localStorage.setItem(TRANSLATION_STYLE_KEY, translationStyleSelect.value);
 });
 
 function getConvoModel() {
@@ -1833,6 +2013,7 @@ if (simulModelSelect) {
   simulModelSelect.addEventListener("change", () => {
     localStorage.setItem(SIMUL_MODEL_KEY, simulModelSelect.value);
     updateGlossarySimulNote();
+    syncVoiceSettings();
   });
 }
 

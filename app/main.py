@@ -12,6 +12,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from anyio import CancelScope
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
@@ -33,6 +34,8 @@ from google.genai import types  # noqa: E402
 sys.path.insert(0, str(Path(__file__).parent))
 from translator_agent import (  # noqa: E402
     AGENT_MODELS,
+    AUTO_LANG_CODE,
+    AUTO_LANG_LABEL,
     DEFAULT_PAUSE_PRESET,
     DEFAULT_VOICE,
     LANGUAGES,
@@ -45,14 +48,18 @@ from translator_agent import (  # noqa: E402
     SIMUL_MODELS,
     SIMUL_POPULAR_LANGUAGES,
     VOICES,
+    build_auto_conversation_instruction,
     build_conversation_instruction,
     build_simul_instruction,
     build_system_instruction,
+    detect_script_language,
+    fallback_cyrillic_language,
     load_default_glossary,
     resolve_agent_model,
     resolve_pause_preset,
     resolve_simul_model,
     resolve_voice,
+    should_consider_guest_switch,
     simul_language_code,
     simul_supports_glossary,
 )
@@ -82,6 +89,13 @@ DRAIN_MIRROR_QUIET_SEC = 3.0
 # GOAWAY_IDLE_GRACE_SEC and so always well inside the window.
 RECENT_AUDIO_MAX_FRAMES = 1250
 AUTHOR = "live_translator"  # constant author tag echoed in every server frame
+SIMUL_SPEAKER_MATCH_MODELS = {"gemini-4-live-translate"}
+PROFESSIONAL_TRANSLATION_GUIDANCE = (
+    "Use a polite, professional register appropriate to the target language. "
+    "Choose natural forms of address for a service conversation while preserving "
+    "the speaker's meaning, urgency, names, model numbers, prices, dates, and commitments. "
+    "Output only the translation. Do not add greetings, apologies, or promises."
+)
 
 def _build_display_map(
     entries: list[tuple[str, str, str]],
@@ -273,12 +287,15 @@ async def get_languages():
         "simulGlossaryModels": [
             m for m in SIMUL_MODELS if simul_supports_glossary(m)
         ],
+        "simulSpeakerMatchModels": [m for m in SIMUL_MODELS if m in SIMUL_SPEAKER_MATCH_MODELS],
         "simulLanguages": SIMUL_LANGUAGES,
         "simulPopular": SIMUL_POPULAR_LANGUAGES,
         "voices": VOICES,
         "defaultVoice": DEFAULT_VOICE,
         "pausePresets": PAUSE_PRESETS,
         "defaultPausePreset": DEFAULT_PAUSE_PRESET,
+        "autoDetectCode": AUTO_LANG_CODE,
+        "autoDetectLabel": AUTO_LANG_LABEL,
     }
 
 
@@ -297,13 +314,24 @@ async def get_default_glossary():
 class SetupData:
     glossary: list[tuple[str, str, str]] = field(default_factory=list)
     voice: str = DEFAULT_VOICE
+    match_speaker: bool = False
+    professional_style: bool = False
     model: str | None = None
     pause_preset: str = DEFAULT_PAUSE_PRESET
     manual_vad: bool = False
+    locked_guest_lang: str | None = None
+    initial_guest_lang: str | None = None
+
+
+def _resolve_known_lang(raw: object) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    code = raw.strip()
+    return code if code in LANGUAGES else None
 
 
 def _parse_setup(raw: str) -> SetupData:
-    """Parse the client's setup message into glossary, voice, model, and VAD settings."""
+    """Parse the client's Live session settings."""
     try:
         data = json.loads(raw)
     except json.JSONDecodeError:
@@ -334,14 +362,72 @@ def _parse_setup(raw: str) -> SetupData:
     raw_pause = data.get("pausePreset")
     pause_preset = resolve_pause_preset(raw_pause if isinstance(raw_pause, str) else None)
     manual_vad = bool(data.get("manualVad") is True)
+    locked_guest_lang = _resolve_known_lang(data.get("lockedGuestLang"))
+    initial_guest_lang = _resolve_known_lang(data.get("initialGuestLang"))
 
     return SetupData(
         glossary=entries,
         voice=voice,
+        match_speaker=data.get("matchSpeaker") is True,
+        professional_style=data.get("translationStyle") == "professional",
         model=model,
         pause_preset=pause_preset,
         manual_vad=manual_vad,
+        locked_guest_lang=locked_guest_lang,
+        initial_guest_lang=initial_guest_lang,
     )
+
+
+_LANG_CODE_ALIASES = {
+    "he": "iw",
+    "zh-cn": "zh",
+    "zh-tw": "zh",
+    "zh-hans": "zh",
+    "zh-hant": "zh",
+    "pt-br": "pt",
+    "pt-pt": "pt",
+    "fil-ph": "fil",
+}
+
+
+def _normalize_language_code(code: str) -> str | None:
+    code = code.strip().lower()
+    primary = code.split("-", 1)[0]
+    code = _LANG_CODE_ALIASES.get(code, _LANG_CODE_ALIASES.get(primary, primary))
+    return code if code in LANGUAGES else None
+
+
+async def _classify_language_code(text: str, language_hint: str | None = None) -> str | None:
+    """Identify the language code of *text* without blocking the audio path."""
+    fast = detect_script_language(text)
+    if fast:
+        return fast
+    if language_hint:
+        return language_hint
+    if TEXT_TRANSLATION_MODEL:
+        try:
+            resp = await asyncio.wait_for(
+                client.aio.models.generate_content(
+                    model=TEXT_TRANSLATION_MODEL,
+                    contents=text[:600],
+                    config=types.GenerateContentConfig(
+                        system_instruction=(
+                            "Identify the predominant language of the user's text. "
+                            "Choose und if there is insufficient evidence."
+                        ),
+                        response_mime_type="text/x.enum",
+                        response_schema=types.Schema(type=types.Type.STRING, enum=[*LANGUAGES, "und"]),
+                        max_output_tokens=64,
+                    ),
+                ),
+                timeout=4.0,
+            )
+            code = _normalize_language_code((resp.text or "").strip("`'\"., \r\n"))
+            if code:
+                return code
+        except Exception:
+            logger.debug("Language classification call failed", exc_info=True)
+    return fallback_cyrillic_language(text)
 
 
 def _envelope_from(msg: types.LiveServerMessage) -> dict | None:
@@ -440,6 +526,9 @@ async def websocket_endpoint(
 
     glossary_entries = setup_data.glossary if setup_data else None
     voice = setup_data.voice if setup_data else DEFAULT_VOICE
+    style_guidance = (
+        PROFESSIONAL_TRANSLATION_GUIDANCE if setup_data and setup_data.professional_style else ""
+    )
     requested_model = setup_data.model if setup_data else None
     pause_preset = setup_data.pause_preset if setup_data else DEFAULT_PAUSE_PRESET
     manual_vad = bool(setup_data.manual_vad) if (setup_data and not simul) else False
@@ -450,11 +539,56 @@ async def websocket_endpoint(
     )
     rewriter = _TranscriptRewriter(display_map)
 
+    auto_convo = bool(
+        not simul and convo and (source == AUTO_LANG_CODE or target == AUTO_LANG_CODE)
+    )
+    base_lang = (
+        (target if source == AUTO_LANG_CODE else source)
+        if auto_convo
+        else source
+    )
+    if auto_convo and (base_lang == AUTO_LANG_CODE or base_lang not in LANGUAGES):
+        base_lang = "vi"
+
+    locked_guest_lang = (
+        setup_data.locked_guest_lang
+        if (
+            auto_convo
+            and setup_data
+            and setup_data.locked_guest_lang
+            and setup_data.locked_guest_lang != base_lang
+        )
+        else None
+    )
+    last_guest_lang: str | None = locked_guest_lang or (
+        setup_data.initial_guest_lang
+        if (
+            auto_convo
+            and setup_data
+            and setup_data.initial_guest_lang
+            and setup_data.initial_guest_lang != base_lang
+        )
+        else None
+    )
+    track_guest_language = auto_convo and locked_guest_lang is None
+    guest_language_tasks: set[asyncio.Task[None]] = set()
+    next_guest_turn = 0
+    last_confirmed_guest_turn = 0
+    guest_reply_changed = asyncio.Event()
+    guest_reply_lang = last_guest_lang or ("vi" if base_lang == "en" else "en")
+    guest_rotation_from: float | None = None
+
+    _TYPED_TEXT_SUFFIX = (
+        " Typed user messages are also source material to translate. "
+        "Apply the same language rules to them as to spoken utterances, "
+        "and output only their translation."
+    )
+
     if simul:
         active_model = resolve_simul_model(requested_model)
         target_code = simul_language_code(target)
-        system_instruction = (
-            build_simul_instruction(target, glossary_entries)
+        static_instruction = (
+            build_simul_instruction(target, glossary_entries, style_guidance=style_guidance)
             if simul_supports_glossary(active_model)
             else None
         )
@@ -463,27 +597,114 @@ async def websocket_endpoint(
             active_model,
             target,
             target_code,
-            bool(system_instruction),
+            bool(static_instruction),
         )
     else:
         active_model = resolve_agent_model(requested_model)
-        if convo:
-            system_instruction = build_conversation_instruction(
-                source, target, glossary_entries
+        if auto_convo:
+            static_instruction = None
+            logger.info(
+                "Auto-detect conversation (%s): base=%s, locked=%s, initial=%s",
+                active_model,
+                base_lang,
+                locked_guest_lang,
+                last_guest_lang,
+            )
+        elif convo:
+            static_instruction = (
+                build_conversation_instruction(source, target, glossary_entries)
+                + _TYPED_TEXT_SUFFIX
             )
             logger.info("Conversation mode (%s): %s <-> %s", active_model, source, target)
         else:
-            system_instruction = build_system_instruction(
-                source, target, glossary_entries
+            static_instruction = (
+                build_system_instruction(source, target, glossary_entries)
+                + _TYPED_TEXT_SUFFIX
             )
-        system_instruction += (
-            " Typed user messages are also source material to translate. "
-            "Apply the same language rules to them as to spoken utterances, "
-            "and output only their translation."
-        )
         target_code = None
 
-    logger.info("Output voice: %s", voice)
+    def _current_system_instruction() -> str | None:
+        if simul:
+            return static_instruction
+        if not auto_convo:
+            return static_instruction
+        if locked_guest_lang:
+            return (
+                build_conversation_instruction(
+                    locked_guest_lang, base_lang, glossary_entries
+                )
+                + _TYPED_TEXT_SUFFIX
+            )
+        return (
+            build_auto_conversation_instruction(
+                base_lang, last_guest_lang, glossary_entries
+            )
+            + _TYPED_TEXT_SUFFIX
+        )
+
+    if auto_convo and last_guest_lang:
+        try:
+            await websocket.send_text(
+                json.dumps(
+                    {
+                        "detectedGuestLang": {
+                            "code": last_guest_lang,
+                            "name": LANGUAGES[last_guest_lang],
+                            "locked": bool(locked_guest_lang),
+                        },
+                        "author": AUTHOR,
+                    }
+                )
+            )
+        except Exception:  # noqa: BLE001
+            pass
+
+    async def _update_guest_lang(
+        turn: int, finished_at: float, utterance: str, language_hint: str | None,
+    ) -> None:
+        nonlocal last_guest_lang, last_confirmed_guest_turn, guest_rotation_from
+        if not should_consider_guest_switch(utterance, last_guest_lang):
+            return
+        detected = await _classify_language_code(utterance, language_hint)
+        if not detected or detected == base_lang or detected not in LANGUAGES:
+            return
+        if turn <= last_confirmed_guest_turn or not should_consider_guest_switch(utterance, last_guest_lang):
+            return
+        # A newer guest turn confirms the current language even if the label
+        # does not change. Its result still supersedes slower, older turns.
+        last_confirmed_guest_turn = turn
+        if detected == last_guest_lang:
+            return
+        last_guest_lang = detected
+        if detected != guest_reply_lang or guest_reply_changed.is_set():
+            if guest_rotation_from is None:
+                guest_rotation_from = finished_at
+            guest_reply_changed.set()
+        logger.info(
+            "Auto-detect updated guest language -> %s (%s)",
+            detected,
+            LANGUAGES[detected],
+        )
+        try:
+            await websocket.send_text(
+                json.dumps(
+                    {
+                        "detectedGuestLang": {
+                            "code": detected,
+                            "name": LANGUAGES[detected],
+                            "locked": False,
+                        },
+                        "author": AUTHOR,
+                    }
+                )
+            )
+        except Exception:  # noqa: BLE001
+            pass
+
+    match_speaker = bool(
+        simul and active_model in SIMUL_SPEAKER_MATCH_MODELS and setup_data and setup_data.match_speaker
+    )
+    logger.info("Output voice: %s", "speaker matching" if match_speaker else voice)
 
     # Shared state between the upstream forwarder and the session loop. The
     # forwarder has the lifetime of the browser WebSocket and writes to whichever
@@ -501,6 +722,7 @@ async def websocket_endpoint(
     # count rather than trimmed by age: the cost is a fixed ~320KB per
     # connection and no per-frame housekeeping on the hot path.
     recent_audio: deque[tuple[float, bytes]] = deque(maxlen=RECENT_AUDIO_MAX_FRAMES)
+    recent_ptt_signals: deque[tuple[float, bool]] = deque(maxlen=64)
 
     def _audio_since(t: float) -> bytes:
         """Mic audio captured from *t* onwards, as one blob."""
@@ -514,6 +736,15 @@ async def websocket_endpoint(
         except Exception:  # noqa: BLE001
             pass
 
+    async def _send_ptt_activity(sess: "types.AsyncSession", active: bool) -> None:
+        try:
+            if active:
+                await sess.send_realtime_input(activity_start=types.ActivityStart())
+            else:
+                await sess.send_realtime_input(activity_end=types.ActivityEnd())
+        except Exception:
+            logger.debug("Failed to forward manual VAD signal", exc_info=True)
+
     async def upstream_task() -> None:
         """Forward browser audio and typed text into the current Live session."""
         loop = asyncio.get_running_loop()
@@ -525,12 +756,14 @@ async def websocket_endpoint(
                     return
                 if "bytes" in message:
                     audio = message["bytes"]
+                    if guest_language_tasks:
+                        await asyncio.gather(*guest_language_tasks)
                     recent_audio.append((loop.time(), audio))
                     mirror = mirror_session
                     if mirror is not None:
                         await _send_audio(mirror, audio)
                     sess = current_session
-                    if sess is None:
+                    if sess is None or guest_reply_changed.is_set():
                         continue
                     await _send_audio(sess, audio)
                 elif "text" in message:
@@ -544,20 +777,14 @@ async def websocket_endpoint(
                     if msg_type in ("activityStart", "activityEnd"):
                         nonlocal ptt_active
                         if manual_vad:
+                            if guest_language_tasks:
+                                await asyncio.gather(*guest_language_tasks)
                             ptt_active = msg_type == "activityStart"
+                            if track_guest_language:
+                                recent_ptt_signals.append((loop.time(), ptt_active))
                             sess = current_session
-                            if sess is not None:
-                                try:
-                                    if ptt_active:
-                                        await sess.send_realtime_input(
-                                            activity_start=types.ActivityStart()
-                                        )
-                                    else:
-                                        await sess.send_realtime_input(
-                                            activity_end=types.ActivityEnd()
-                                        )
-                                except Exception:
-                                    logger.debug("Failed to forward manual VAD signal", exc_info=True)
+                            if sess is not None and not guest_reply_changed.is_set():
+                                await _send_ptt_activity(sess, ptt_active)
                         continue
                     text = payload.get("text")
                     if msg_type != "text":
@@ -567,7 +794,7 @@ async def websocket_endpoint(
                         error = "Enter between 1 and 10,000 characters."
                     elif simul:
                         error = "Switch off Simul to translate typed text."
-                    elif current_session is None:
+                    elif current_session is None or guest_reply_changed.is_set():
                         error = "The translator is reconnecting. Please try again."
                     else:
                         try:
@@ -583,22 +810,24 @@ async def websocket_endpoint(
 
     async def session_loop() -> None:
         """Open Gemini Live sessions in succession, replacing on GoAway."""
-        nonlocal current_session, mirror_session
+        nonlocal current_session, mirror_session, guest_reply_lang, guest_rotation_from
 
         def _build_config():
             kwargs = dict(
                 response_modalities=[types.Modality.AUDIO],
                 input_audio_transcription=types.AudioTranscriptionConfig(),
                 output_audio_transcription=types.AudioTranscriptionConfig(),
-                # Both models accept the same prebuilt voice set.
-                speech_config=types.SpeechConfig(
+            )
+            # Gemini 4 Live Translate matches the speaker when no preset is sent.
+            if not match_speaker:
+                kwargs["speech_config"] = types.SpeechConfig(
                     voice_config=types.VoiceConfig(
                         prebuilt_voice_config=types.PrebuiltVoiceConfig(
                             voice_name=voice
                         )
                     )
-                ),
-            )
+                )
+            sys_instr = _current_system_instruction()
             if simul:
                 # echo_target_language=False is this mode's echo guard. Legacy
                 # 3.5 translation models take no system instruction; Gemini 4
@@ -608,13 +837,15 @@ async def websocket_endpoint(
                     target_language_code=target_code,
                     echo_target_language=False,
                 )
-                if system_instruction:
+                if sys_instr:
                     kwargs["system_instruction"] = types.Content(
-                        parts=[types.Part(text=system_instruction)]
+                        parts=[types.Part(text=sys_instr)]
                     )
             else:
+                if style_guidance:
+                    sys_instr = f"{sys_instr}\n\n{style_guidance}"
                 kwargs["system_instruction"] = types.Content(
-                    parts=[types.Part(text=system_instruction)]
+                    parts=[types.Part(text=sys_instr)]
                 )
                 if active_model == "gemini-4-live":
                     # Lock Gemini 4 Live into low-latency turn-complete mode so
@@ -654,6 +885,7 @@ async def websocket_endpoint(
         # Audio a cut-over session never answered, waiting to be replayed into
         # whichever session is adopted next.
         pending_preroll = b""
+        auto_cutover_from: float | None = None
 
         async def _open_next():
             """Open and store the next session (runs concurrently with drain)."""
@@ -680,6 +912,9 @@ async def websocket_endpoint(
         while True:
             conn = None
             open_next_task = None
+            relay_task = None
+            go_away_wait = None
+            guest_reply_wait = None
             error_cleanup = False
             try:
                 if open_pending:
@@ -698,6 +933,14 @@ async def websocket_endpoint(
                     mirror_session = None
                     logger.debug("Using pre-opened session")
                 else:
+                    if guest_language_tasks:
+                        await asyncio.gather(*guest_language_tasks)
+                    if track_guest_language:
+                        if guest_rotation_from is not None:
+                            auto_cutover_from = guest_rotation_from
+                        guest_rotation_from = None
+                        guest_reply_changed.clear()
+                        guest_reply_lang = last_guest_lang or guest_reply_lang
                     cfg = _build_config()
                     conn = client.aio.live.connect(model=active_model, config=cfg)
                     session = await asyncio.wait_for(
@@ -705,13 +948,15 @@ async def websocket_endpoint(
                     )
                     logger.debug("Opened fresh Live session")
 
-                if manual_vad and ptt_active:
-                    try:
-                        await session.send_realtime_input(
-                            activity_start=types.ActivityStart()
-                        )
-                    except Exception:  # noqa: BLE001
-                        pass
+                if auto_cutover_from is not None:
+                    active_before_cutover = next(
+                        (active for ts, active in reversed(recent_ptt_signals) if ts < auto_cutover_from),
+                        False,
+                    )
+                    if active_before_cutover:
+                        await _send_ptt_activity(session, True)
+                elif manual_vad and ptt_active:
+                    await _send_ptt_activity(session, True)
 
                 if pending_preroll:
                     # Said into a session that was cut over before it could
@@ -724,6 +969,28 @@ async def websocket_endpoint(
                     )
                     await _send_audio(session, pending_preroll)
                     pending_preroll = b""
+
+                # During an Auto-detect cutover the replacement opens after
+                # the old turn drains. Catch up on audio arriving in that gap.
+                while auto_cutover_from is not None:
+                    frames = [(ts, frame) for ts, frame in recent_audio if ts >= auto_cutover_from]
+                    signals = [(ts, active) for ts, active in recent_ptt_signals if ts >= auto_cutover_from]
+                    events = sorted([*frames, *signals], key=lambda event: event[0])
+                    if not events:
+                        auto_cutover_from = None
+                        break
+                    auto_cutover_from = events[-1][0] + 1e-6
+                    audio = bytearray()
+                    for _, event in events:
+                        if isinstance(event, bytes):
+                            audio.extend(event)
+                        else:
+                            if audio:
+                                await _send_audio(session, bytes(audio))
+                                audio.clear()
+                            await _send_ptt_activity(session, event)
+                    if audio:
+                        await _send_audio(session, bytes(audio))
 
                 current_session = session
                 retry_backoff = RETRY_BACKOFF_INIT
@@ -738,7 +1005,10 @@ async def websocket_endpoint(
 
                 async def _relay_session() -> None:
                     """Forward Gemini messages to the browser until session ends."""
-                    nonlocal last_relay_at, answered_out
+                    nonlocal last_relay_at, answered_out, next_guest_turn
+                    turn_input_committed: list[str] = []
+                    turn_input_partial: list[str] = []
+                    language_weights: dict[str, int] = {}
                     while True:
                         saw_message = False
                         async for msg in session.receive():
@@ -761,6 +1031,18 @@ async def websocket_endpoint(
                             envelope = _envelope_from(msg)
                             if envelope is None:
                                 continue
+                            it = envelope.get("inputTranscription")
+                            if track_guest_language and it and it.get("text"):
+                                if it.get("finished"):
+                                    turn_input_committed.append(it["text"])
+                                    turn_input_partial.clear()
+                                else:
+                                    turn_input_partial.append(it["text"])
+                                transcript = msg.server_content.input_transcription
+                                if transcript.language_code:
+                                    code = _normalize_language_code(transcript.language_code)
+                                    if code:
+                                        language_weights[code] = language_weights.get(code, 0) + len(it["text"])
                             ot = envelope.get("outputTranscription")
                             if ot and ot.get("text") and display_map:
                                 original = ot["text"]
@@ -785,6 +1067,24 @@ async def websocket_endpoint(
                                         {"text": "", "finished": False},
                                     )
                                     ot["text"] = (ot.get("text") or "") + tail
+                            if envelope.get("interrupted"):
+                                turn_input_committed.clear()
+                                turn_input_partial.clear()
+                                language_weights.clear()
+                            elif envelope.get("turnComplete") and track_guest_language:
+                                fragments = [*turn_input_committed, "".join(turn_input_partial)]
+                                utterance = " ".join(fragments).strip()
+                                language_hint = max(language_weights, key=language_weights.get, default=None)
+                                turn_input_committed.clear()
+                                turn_input_partial.clear()
+                                language_weights.clear()
+                                if utterance:
+                                    next_guest_turn += 1
+                                    task = asyncio.create_task(
+                                        _update_guest_lang(next_guest_turn, loop.time(), utterance, language_hint)
+                                    )
+                                    guest_language_tasks.add(task)
+                                    task.add_done_callback(guest_language_tasks.discard)
                             await websocket.send_text(
                                 json.dumps(envelope)
                             )
@@ -851,24 +1151,36 @@ async def websocket_endpoint(
 
                 relay_task = asyncio.create_task(_relay_session())
                 go_away_wait = asyncio.create_task(go_away_event.wait())
+                watchers = {relay_task, go_away_wait}
+                if track_guest_language:
+                    guest_reply_wait = asyncio.create_task(guest_reply_changed.wait())
+                    watchers.add(guest_reply_wait)
                 done, _ = await asyncio.wait(
-                    {relay_task, go_away_wait},
+                    watchers,
                     return_when=asyncio.FIRST_COMPLETED,
                 )
-                if go_away_wait in done and relay_task not in done:
+                if guest_reply_wait in done:
+                    # The model's system instruction is fixed at setup. Swap
+                    # only the upstream connection so the host's next reply
+                    # uses the detected language and the browser stays live.
+                    auto_cutover_from = guest_rotation_from
+                elif go_away_wait in done and relay_task not in done:
                     # Clear before the open, not after the wait: a previous
                     # attempt that was abandoned mid-flight can leave the event
                     # set, and starting from that would let the loop sail past
                     # the wait and open a duplicate session.
-                    next_ready.clear()
-                    open_next_task = asyncio.create_task(_open_next())
-                    open_pending = True
+                    if not track_guest_language:
+                        next_ready.clear()
+                        open_next_task = asyncio.create_task(_open_next())
+                        open_pending = True
                     # Stay on the dying session only while it is still speaking.
                     # Waiting out the whole GoAway deadline for a turn that never
                     # completes is dead air the client hears in full, so a drain
                     # that falls silent is cut over instead.
                     silent_task = asyncio.create_task(_drain_silent())
-                    mirror_task = asyncio.create_task(_mirror_when_stalled())
+                    mirror_task = (
+                        asyncio.create_task(_mirror_when_stalled()) if open_pending else None
+                    )
                     try:
                         drained, _ = await asyncio.wait(
                             {relay_task, silent_task},
@@ -880,7 +1192,8 @@ async def websocket_endpoint(
                         # No new mirror may attach now, but one already feeding
                         # the replacement keeps doing so through the swap, so
                         # the handover itself costs no audio at all.
-                        mirror_task.cancel()
+                        if mirror_task is not None:
+                            mirror_task.cancel()
                     if relay_task in drained:
                         # The drain may have ended by failing. A replacement is
                         # already on its way so there is nothing to retry, but
@@ -914,7 +1227,7 @@ async def websocket_endpoint(
                             await relay_task
                         except asyncio.CancelledError:
                             pass
-                        if mirror_session is None:
+                        if mirror_session is None and not track_guest_language:
                             # Cut over before the mirror could attach — the
                             # GoAway can land while the speaker is mid-sentence
                             # and the session, quiet for a while already, gets
@@ -936,6 +1249,10 @@ async def websocket_endpoint(
                             )
                         except Exception:  # noqa: BLE001
                             pass
+                    if track_guest_language:
+                        # The last guest turn can finish after GoAway. Open
+                        # with its classified language once the drain ends.
+                        auto_cutover_from = last_relay_at
                 else:
                     go_away_wait.cancel()
                     if relay_task.done() and relay_task.exception():
@@ -954,6 +1271,13 @@ async def websocket_endpoint(
                 retry_backoff = min(retry_backoff * 2, RETRY_BACKOFF_MAX)
             finally:
                 current_session = None
+                remaining = [
+                    task for task in (relay_task, go_away_wait, guest_reply_wait) if task is not None
+                ]
+                for task in remaining:
+                    task.cancel()
+                if remaining:
+                    await asyncio.gather(*remaining, return_exceptions=True)
                 if conn is not None:
                     try:
                         await conn.__aexit__(None, None, None)
@@ -977,6 +1301,9 @@ async def websocket_endpoint(
         )
         for t in pending:
             t.cancel()
+        if pending:
+            with CancelScope(shield=True):
+                await asyncio.gather(*pending, return_exceptions=True)
         for t in done:
             exc = t.exception()
             if exc and not isinstance(exc, WebSocketDisconnect):
@@ -986,4 +1313,10 @@ async def websocket_endpoint(
     except Exception:  # noqa: BLE001
         logger.exception("Unexpected error in streaming tasks")
     finally:
+        tasks = tuple(guest_language_tasks)
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            with CancelScope(shield=True):
+                await asyncio.gather(*tasks, return_exceptions=True)
         logger.debug("WebSocket handler exiting")
