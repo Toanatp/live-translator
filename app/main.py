@@ -32,19 +32,29 @@ from google.genai import types  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).parent))
 from translator_agent import (  # noqa: E402
+    AGENT_MODELS,
+    DEFAULT_PAUSE_PRESET,
     DEFAULT_VOICE,
     LANGUAGES,
     MODEL,
+    PAUSE_PRESETS,
+    PAUSE_VAD_PARAMS,
     POPULAR_LANGUAGES,
     SIMUL_LANGUAGES,
     SIMUL_MODEL,
+    SIMUL_MODELS,
     SIMUL_POPULAR_LANGUAGES,
     VOICES,
     build_conversation_instruction,
+    build_simul_instruction,
     build_system_instruction,
     load_default_glossary,
+    resolve_agent_model,
+    resolve_pause_preset,
+    resolve_simul_model,
     resolve_voice,
     simul_language_code,
+    simul_supports_glossary,
 )
 
 MAX_GLOSSARY_ENTRIES = 1000  # safety cap on per-session glossary length
@@ -256,12 +266,19 @@ async def get_languages():
         "languages": LANGUAGES,
         "popular": POPULAR_LANGUAGES,
         "model": MODEL,
+        "agentModels": AGENT_MODELS,
         "textModel": TEXT_TRANSLATION_MODEL,
         "simulModel": SIMUL_MODEL,
+        "simulModels": SIMUL_MODELS,
+        "simulGlossaryModels": [
+            m for m in SIMUL_MODELS if simul_supports_glossary(m)
+        ],
         "simulLanguages": SIMUL_LANGUAGES,
         "simulPopular": SIMUL_POPULAR_LANGUAGES,
         "voices": VOICES,
         "defaultVoice": DEFAULT_VOICE,
+        "pausePresets": PAUSE_PRESETS,
+        "defaultPausePreset": DEFAULT_PAUSE_PRESET,
     }
 
 
@@ -280,13 +297,18 @@ async def get_default_glossary():
 class SetupData:
     glossary: list[tuple[str, str, str]] = field(default_factory=list)
     voice: str = DEFAULT_VOICE
+    model: str | None = None
+    pause_preset: str = DEFAULT_PAUSE_PRESET
+    manual_vad: bool = False
 
 
 def _parse_setup(raw: str) -> SetupData:
-    """Parse the client's setup message into glossary + output voice."""
+    """Parse the client's setup message into glossary, voice, model, and VAD settings."""
     try:
         data = json.loads(raw)
     except json.JSONDecodeError:
+        return SetupData()
+    if not isinstance(data, dict):
         return SetupData()
     entries: list[tuple[str, str, str]] = []
     for entry in (data.get("glossary") or [])[:MAX_GLOSSARY_ENTRIES]:
@@ -306,7 +328,20 @@ def _parse_setup(raw: str) -> SetupData:
     raw_voice = data.get("voice")
     voice = resolve_voice(raw_voice if isinstance(raw_voice, str) else None)
 
-    return SetupData(glossary=entries, voice=voice)
+    raw_model = data.get("model")
+    model = raw_model.strip() if isinstance(raw_model, str) and raw_model.strip() else None
+
+    raw_pause = data.get("pausePreset")
+    pause_preset = resolve_pause_preset(raw_pause if isinstance(raw_pause, str) else None)
+    manual_vad = bool(data.get("manualVad") is True)
+
+    return SetupData(
+        glossary=entries,
+        voice=voice,
+        model=model,
+        pause_preset=pause_preset,
+        manual_vad=manual_vad,
+    )
 
 
 def _envelope_from(msg: types.LiveServerMessage) -> dict | None:
@@ -321,6 +356,8 @@ def _envelope_from(msg: types.LiveServerMessage) -> dict | None:
     if sc:
         if sc.turn_complete:
             out["turnComplete"] = True
+        if sc.interrupted:
+            out["interrupted"] = True
         if sc.input_transcription:
             out["inputTranscription"] = {
                 "text": sc.input_transcription.text or "",
@@ -403,6 +440,10 @@ async def websocket_endpoint(
 
     glossary_entries = setup_data.glossary if setup_data else None
     voice = setup_data.voice if setup_data else DEFAULT_VOICE
+    requested_model = setup_data.model if setup_data else None
+    pause_preset = setup_data.pause_preset if setup_data else DEFAULT_PAUSE_PRESET
+    manual_vad = bool(setup_data.manual_vad) if (setup_data and not simul) else False
+    ptt_active = False
 
     display_map = _build_display_map(
         glossary_entries if glossary_entries is not None else load_default_glossary()
@@ -410,19 +451,27 @@ async def websocket_endpoint(
     rewriter = _TranscriptRewriter(display_map)
 
     if simul:
-        active_model = SIMUL_MODEL
-        system_instruction = None
+        active_model = resolve_simul_model(requested_model)
         target_code = simul_language_code(target)
+        system_instruction = (
+            build_simul_instruction(target, glossary_entries)
+            if simul_supports_glossary(active_model)
+            else None
+        )
         logger.info(
-            "Simultaneous mode: model=%s, target=%s, target_code=%s",
-            active_model, target, target_code,
+            "Simultaneous mode: model=%s, target=%s, target_code=%s, glossary_prompt=%s",
+            active_model,
+            target,
+            target_code,
+            bool(system_instruction),
         )
     else:
+        active_model = resolve_agent_model(requested_model)
         if convo:
             system_instruction = build_conversation_instruction(
                 source, target, glossary_entries
             )
-            logger.info("Conversation mode: %s <-> %s", source, target)
+            logger.info("Conversation mode (%s): %s <-> %s", active_model, source, target)
         else:
             system_instruction = build_system_instruction(
                 source, target, glossary_entries
@@ -433,7 +482,6 @@ async def websocket_endpoint(
             "and output only their translation."
         )
         target_code = None
-        active_model = MODEL
 
     logger.info("Output voice: %s", voice)
 
@@ -490,8 +538,29 @@ async def websocket_endpoint(
                         payload = json.loads(message["text"])
                     except (json.JSONDecodeError, TypeError):
                         payload = None
-                    text = payload.get("text") if isinstance(payload, dict) else None
-                    if not isinstance(payload, dict) or payload.get("type") != "text":
+                    if not isinstance(payload, dict):
+                        continue
+                    msg_type = payload.get("type")
+                    if msg_type in ("activityStart", "activityEnd"):
+                        nonlocal ptt_active
+                        if manual_vad:
+                            ptt_active = msg_type == "activityStart"
+                            sess = current_session
+                            if sess is not None:
+                                try:
+                                    if ptt_active:
+                                        await sess.send_realtime_input(
+                                            activity_start=types.ActivityStart()
+                                        )
+                                    else:
+                                        await sess.send_realtime_input(
+                                            activity_end=types.ActivityEnd()
+                                        )
+                                except Exception:
+                                    logger.debug("Failed to forward manual VAD signal", exc_info=True)
+                        continue
+                    text = payload.get("text")
+                    if msg_type != "text":
                         continue
                     error = None
                     if not isinstance(text, str) or not text.strip() or len(text) > 10000:
@@ -531,25 +600,45 @@ async def websocket_endpoint(
                 ),
             )
             if simul:
-                # echo_target_language=False is this mode's echo guard. The
-                # translation model takes no system instruction, so the prompt-
-                # level _ECHO_GUARD used by the other two modes is unavailable
-                # here. With True the model parrots any input already in the
-                # target language — and our own output is, by construction, in
-                # the target language, so speakers feeding the mic gave a loop
-                # with gain ~1 that never decayed. False makes the model stay
-                # silent on target-language input instead.
-                #
-                # The cost: a human genuinely speaking the target language gets
-                # no audio out. For one-way simultaneous translation that is
-                # what you want anyway — the room already understands them.
+                # echo_target_language=False is this mode's echo guard. Legacy
+                # 3.5 translation models take no system instruction; Gemini 4
+                # Live Translate accepts translation-scoped glossary guidance
+                # alongside TranslationConfig.
                 kwargs["translation_config"] = types.TranslationConfig(
                     target_language_code=target_code,
                     echo_target_language=False,
                 )
+                if system_instruction:
+                    kwargs["system_instruction"] = types.Content(
+                        parts=[types.Part(text=system_instruction)]
+                    )
             else:
                 kwargs["system_instruction"] = types.Content(
                     parts=[types.Part(text=system_instruction)]
+                )
+                if active_model == "gemini-4-live":
+                    # Lock Gemini 4 Live into low-latency turn-complete mode so
+                    # real-time interpretation stays immediate without background
+                    # reasoning fillers.
+                    kwargs["thinking_config"] = types.ThinkingConfig(
+                        thinking_level="MINIMAL"
+                    )
+                if manual_vad:
+                    aad = types.AutomaticActivityDetection(disabled=True)
+                else:
+                    end_low, silence_ms, prefix_ms = PAUSE_VAD_PARAMS[pause_preset]
+                    aad = types.AutomaticActivityDetection(
+                        disabled=False,
+                        end_of_speech_sensitivity=(
+                            types.EndSensitivity.END_SENSITIVITY_LOW
+                            if end_low
+                            else types.EndSensitivity.END_SENSITIVITY_HIGH
+                        ),
+                        silence_duration_ms=silence_ms,
+                        prefix_padding_ms=prefix_ms,
+                    )
+                kwargs["realtime_input_config"] = types.RealtimeInputConfig(
+                    automatic_activity_detection=aad
                 )
             cfg = types.LiveConnectConfig(**kwargs)
             logger.debug("LiveConnectConfig: %s", cfg.model_dump(exclude_none=True))
@@ -616,6 +705,14 @@ async def websocket_endpoint(
                     )
                     logger.debug("Opened fresh Live session")
 
+                if manual_vad and ptt_active:
+                    try:
+                        await session.send_realtime_input(
+                            activity_start=types.ActivityStart()
+                        )
+                    except Exception:  # noqa: BLE001
+                        pass
+
                 if pending_preroll:
                     # Said into a session that was cut over before it could
                     # answer. Replayed before current_session is assigned, so
@@ -677,7 +774,7 @@ async def websocket_endpoint(
                                         original,
                                         ot["text"],
                                     )
-                            if envelope.get("turnComplete") and display_map:
+                            if (envelope.get("turnComplete") or envelope.get("interrupted")) and display_map:
                                 # Nothing more is coming for this turn, so any
                                 # tail held back mid-term has to go out now
                                 # rather than wait for the next turn's stream.

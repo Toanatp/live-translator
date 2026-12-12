@@ -107,12 +107,27 @@
             <span class="audio-subnote" id="speakerStatusNote"></span>
           </div>
           <div class="audio-setting">
-            <label>Gemini Live model</label>
-            <span id="modelNameDisplay" class="model-name"></span>
+            <div class="audio-label-row">
+              <label for="convoModelSelect">Conversation model</label>
+              <span id="convoModelBadge" class="model-active-badge">Active</span>
+            </div>
+            <select id="convoModelSelect"></select>
+          </div>
+          <div class="audio-setting">
+            <div class="audio-label-row">
+              <label for="simulModelSelect">Simul model</label>
+              <span id="simulModelBadge" class="model-active-badge hidden">Active</span>
+            </div>
+            <select id="simulModelSelect"></select>
           </div>
           <div class="audio-setting">
             <label for="voiceSelect">Translation voice</label>
             <select id="voiceSelect"></select>
+          </div>
+          <div class="audio-setting">
+            <label for="pausePresetSelect">Pause tolerance (Conversation)</label>
+            <select id="pausePresetSelect"></select>
+            <span class="audio-subnote">How long AI waits during mid-sentence pauses before translating.</span>
           </div>
           <div class="audio-actions">
             <button id="applyAudio" type="button">Change Voice and Audio Settings</button>

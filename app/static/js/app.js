@@ -57,6 +57,20 @@ let simulMode = localStorage.getItem(SIMUL_KEY) === "true";
 // preference of its own: anything that is not Simul is a conversation.
 let convoMode = !simulMode;
 
+const CONVO_MODEL_KEY = "live-translator.model.convo";
+const SIMUL_MODEL_KEY = "live-translator.model.simul";
+const PAUSE_PRESET_KEY = "live-translator.vad.pausePreset";
+let simulGlossaryModels = new Set(["gemini-4-live-translate"]);
+let activeSessionModel = "";
+let activePausePreset = "";
+let activeManualVad = false;
+let pttActivityOpen = false;
+const convoModelSelect = document.getElementById("convoModelSelect");
+const simulModelSelect = document.getElementById("simulModelSelect");
+const convoModelBadge = document.getElementById("convoModelBadge");
+const simulModelBadge = document.getElementById("simulModelBadge");
+const pausePresetSelect = document.getElementById("pausePresetSelect");
+
 const sourceLangSelect = document.getElementById("sourceLang");
 const targetLangSelect = document.getElementById("targetLang");
 
@@ -267,8 +281,32 @@ async function loadLanguages() {
   const data = await resp.json();
   window._modelName = data.model;
   window._simulModelName = data.simulModel;
+  if (Array.isArray(data.simulGlossaryModels)) {
+    simulGlossaryModels = new Set(data.simulGlossaryModels);
+  }
 
   populateVoiceSelect(data.voices, data.defaultVoice);
+  populateModelSelect(
+    convoModelSelect,
+    data.agentModels || (data.model ? { [data.model]: "Default" } : null),
+    data.model,
+    CONVO_MODEL_KEY
+  );
+  populateModelSelect(
+    simulModelSelect,
+    data.simulModels || (data.simulModel ? { [data.simulModel]: "Default" } : null),
+    data.simulModel,
+    SIMUL_MODEL_KEY
+  );
+  populatePauseSelect(data.pausePresets, data.defaultPausePreset);
+  if (!activeSessionModel) {
+    activeSessionModel = simulMode ? data.simulModel : data.model;
+  }
+  if (!activePausePreset && data.defaultPausePreset) {
+    activePausePreset = data.defaultPausePreset;
+  }
+  updateModelBadges();
+  updateGlossarySimulNote();
 
   agentLangs = data.languages;
   agentPopular = data.popular;
@@ -308,7 +346,11 @@ async function loadLanguages() {
   // fallback, and Simul remaps the target on top of that. Either way the
   // session opened a moment ago is on a pair that is no longer on screen, so
   // reopen it rather than leave the two disagreeing.
-  if (sourceLangSelect.value !== connectedSource || targetLangSelect.value !== connectedTarget) {
+  if (
+    sourceLangSelect.value !== connectedSource ||
+    targetLangSelect.value !== connectedTarget ||
+    (getActiveModeModel() && getActiveModeModel() !== activeSessionModel)
+  ) {
     reconnectWithNewLanguage();
   }
   refreshSessionStatus();
@@ -490,12 +532,21 @@ function connectWebsocket() {
       connectingMsg.remove();
       connectingMsg = null;
     }
-    startAudioButton.disabled = false;
+    startAudioButton.disabled = startingAudio;
     pttToggle.disabled = false;
     // First message must be the setup payload (carries the per-browser
-    // glossary and the chosen output voice).
+    // glossary, output voice, selected model, and VAD pause/PTT configuration).
     activeVoice = getVoice();
-    websocket.send(JSON.stringify({ glossary: getGlossary(), voice: activeVoice }));
+    const chosenModel = getActiveModeModel();
+    activeSessionModel = chosenModel || (simulMode ? window._simulModelName : window._modelName) || "";
+    activePausePreset = getPausePreset();
+    activeManualVad = Boolean(pttMode && !simulMode);
+    pttActivityOpen = false;
+    const setupPayload = { glossary: getGlossary(), voice: activeVoice };
+    if (chosenModel) setupPayload.model = chosenModel;
+    if (activePausePreset) setupPayload.pausePreset = activePausePreset;
+    if (activeManualVad) setupPayload.manualVad = true;
+    websocket.send(JSON.stringify(setupPayload));
   };
 
   websocket.onmessage = function (event) {
@@ -587,6 +638,16 @@ function connectWebsocket() {
       }
     }
 
+    // Speaker resumed talking while an earlier model turn was playing: flush
+    // queued audio immediately so old speech stops talking over the user.
+    if (serverMsg.interrupted === true) {
+      flushPlaybackBuffer();
+      finalizeTurn();
+      overlayChannel.postMessage({ type: "turnComplete" });
+      refreshSessionStatus();
+      return;
+    }
+
     // Handle content events (text or audio)
     if (serverMsg.content && serverMsg.content.parts) {
       const parts = serverMsg.content.parts;
@@ -644,8 +705,21 @@ function connectWebsocket() {
 }
 connectWebsocket();
 
-function reconnectWithNewLanguage() {
+function flushPlaybackBuffer() {
+  if (audioPlayerNode) {
+    audioPlayerNode.port.postMessage({ command: "endOfAudio" });
+  }
+  playoutEndMs = 0;
+  if (playoutDoneTimer) {
+    clearTimeout(playoutDoneTimer);
+    playoutDoneTimer = null;
+  }
+}
+
+function reconnectWithNewLanguage({ preserveMessages = false } = {}) {
   sessionId = "demo-session-" + Math.random().toString(36).substring(7);
+  pttActivityOpen = false;
+  flushPlaybackBuffer();
   updateConnectionStatus("connecting");
   startAudioButton.disabled = true;
   pttToggle.disabled = true;
@@ -653,8 +727,10 @@ function reconnectWithNewLanguage() {
     websocket.onclose = null;
     websocket.close();
   }
-  messagesDiv.innerHTML = '';
-  addSystemMessage(sessionDescription());
+  if (!preserveMessages) {
+    messagesDiv.innerHTML = '';
+    addSystemMessage(sessionDescription());
+  }
   connectWebsocket();
 }
 
@@ -804,23 +880,40 @@ const simulToggle = document.getElementById("simulToggle");
 
 simulToggle.checked = simulMode;
 
+function updateGlossarySimulNote() {
+  const glossarySimulNote = document.getElementById("glossarySimulNote");
+  if (!glossarySimulNote) return;
+  if (!simulMode) {
+    glossarySimulNote.style.display = "none";
+    return;
+  }
+  glossarySimulNote.style.display = "";
+  const model = getSimulModel() || window._simulModelName || "gemini-4-live-translate";
+  if (simulGlossaryModels.has(model)) {
+    glossarySimulNote.classList.add("is-supported");
+    glossarySimulNote.innerHTML =
+      `<strong>Simultaneous mode (<code>${model}</code>):</strong> Glossary terms steer both spoken translation and on-screen display replacements.`;
+  } else {
+    glossarySimulNote.classList.remove("is-supported");
+    glossarySimulNote.innerHTML =
+      `<strong>Simultaneous mode (<code>${model}</code>):</strong> This legacy model does not steer spoken translation with the glossary; only on-screen display replacements apply.`;
+  }
+}
+
 function applySimulUi() {
-  const glossaryBtn = document.getElementById("openGlossary");
-  const langSelector = document.querySelector(".language-selector");
   const autoDetectLabel = document.getElementById("autoDetectLabel");
   const sourceLangWrapper = document.getElementById("sourceLangWrapper");
   const bidiIcon = document.getElementById("bidiIcon");
-  const glossarySimulNote = document.getElementById("glossarySimulNote");
   if (simulMode) {
     sourceLangWrapper.style.display = "none";
     autoDetectLabel.style.display = "";
-    if (glossarySimulNote) glossarySimulNote.style.display = "";
   } else {
     sourceLangWrapper.style.display = "";
     autoDetectLabel.style.display = "none";
-    if (glossarySimulNote) glossarySimulNote.style.display = "none";
   }
   bidiIcon.style.display = simulMode ? "none" : "";
+  updateGlossarySimulNote();
+  updateModelBadges();
 }
 applySimulUi();
 
@@ -970,12 +1063,15 @@ outputMuteButton.addEventListener("click", () => {
 // PTT toggle
 pttToggle.addEventListener("change", () => {
   pttMode = pttToggle.checked;
+  if (pttTailTimeout) { clearTimeout(pttTailTimeout); pttTailTimeout = null; }
+  pttActivityOpen = false;
   if (pttMode) {
     // PTT owns the button's label and colour, so drop the mic-mute role. The
     // speaker button is untouched — output mute is orthogonal to how the
     // microphone is gated, and stays available in both modes.
     micRunning = false;
     micMuted = false;
+    is_audio = false;
     startAudioButton.classList.remove("muted");
     startAudioButton.removeAttribute("aria-pressed");
     startAudioButton.removeAttribute("title");
@@ -984,16 +1080,17 @@ pttToggle.addEventListener("change", () => {
     startAudioButton.textContent = "Hold to Talk";
     if (!audioInitialized) {
       initAudioIfNeeded();
-      is_audio = true;
-    } else {
-      is_audio = false;
     }
     updateAudioControls();
+    if (!simulMode) {
+      // Switch upstream session to manual VAD so mid-sentence pauses while
+      // holding the button never trigger premature translation.
+      reconnectWithNewLanguage({ preserveMessages: true });
+    }
     refreshSessionStatus();
   } else {
     startAudioButton.classList.remove("ptt-mode");
     startAudioButton.classList.remove("ptt-active");
-    if (pttTailTimeout) { clearTimeout(pttTailTimeout); pttTailTimeout = null; }
     micMonitor.detach();
     if (micStream) {
       micStream.getTracks().forEach((t) => t.stop());
@@ -1010,7 +1107,7 @@ pttToggle.addEventListener("change", () => {
     micRunning = false;
     micMuted = false;
     updateAudioControls();
-    reconnectWithNewLanguage();
+    reconnectWithNewLanguage({ preserveMessages: true });
     refreshSessionStatus();
   }
 });
@@ -1020,6 +1117,16 @@ function pttDown(e) {
   if (!pttMode || startAudioButton.disabled) return;
   e.preventDefault();
   if (pttTailTimeout) { clearTimeout(pttTailTimeout); pttTailTimeout = null; }
+  flushPlaybackBuffer();
+  if (
+    activeManualVad &&
+    !pttActivityOpen &&
+    websocket &&
+    websocket.readyState === WebSocket.OPEN
+  ) {
+    websocket.send(JSON.stringify({ type: "activityStart" }));
+    pttActivityOpen = true;
+  }
   is_audio = true;
   startAudioButton.classList.add("ptt-active");
   startAudioButton.textContent = "Talking...";
@@ -1033,11 +1140,23 @@ function pttUp() {
   startAudioButton.classList.remove("ptt-active");
   startAudioButton.textContent = "Hold to Talk";
   if (pttTailTimeout) clearTimeout(pttTailTimeout);
+  // With manual VAD the server waits for explicit activityEnd, so we only need
+  // a brief 250ms tail to flush the final syllable out of the AudioWorklet.
+  const tailMs = activeManualVad ? 250 : 1500;
   pttTailTimeout = setTimeout(() => {
     is_audio = false;
     pttTailTimeout = null;
+    if (
+      activeManualVad &&
+      pttActivityOpen &&
+      websocket &&
+      websocket.readyState === WebSocket.OPEN
+    ) {
+      websocket.send(JSON.stringify({ type: "activityEnd" }));
+    }
+    pttActivityOpen = false;
     refreshSessionStatus();
-  }, 1500);
+  }, tailMs);
 }
 
 startAudioButton.addEventListener("mousedown", pttDown);
@@ -1562,10 +1681,19 @@ function closeAudioModal() {
 
 document.getElementById("applyAudio").addEventListener("click", () => {
   closeAudioModal();
-  // Devices already switched when they were picked; the voice is all that is
-  // left, and it is baked into the Live session's config, so a new choice only
-  // applies once we reconnect.
-  if (getVoice() !== activeVoice) reconnectWithNewLanguage();
+  updateGlossarySimulNote();
+  // Devices already switched when they were picked; voice, model, and VAD pause
+  // settings are baked into the Live session's setup config.
+  const desiredModel = getActiveModeModel();
+  const desiredPause = getPausePreset();
+  const voiceChanged = getVoice() !== activeVoice;
+  const modelChanged = Boolean(desiredModel && desiredModel !== activeSessionModel);
+  const pauseChanged = Boolean(!simulMode && desiredPause && desiredPause !== activePausePreset);
+  if (voiceChanged || modelChanged) {
+    reconnectWithNewLanguage();
+  } else if (pauseChanged) {
+    reconnectWithNewLanguage({ preserveMessages: true });
+  }
 });
 
 document.getElementById("closeAudio").addEventListener("click", closeAudioModal);
@@ -1679,9 +1807,76 @@ voiceSelect.addEventListener("change", () => {
   localStorage.setItem(VOICE_KEY, voiceSelect.value);
 });
 
+function getConvoModel() {
+  return (convoModelSelect && convoModelSelect.value) || localStorage.getItem(CONVO_MODEL_KEY) || "";
+}
+
+function getSimulModel() {
+  return (simulModelSelect && simulModelSelect.value) || localStorage.getItem(SIMUL_MODEL_KEY) || "";
+}
+
+function getActiveModeModel() {
+  return simulMode ? getSimulModel() : getConvoModel();
+}
+
+function populateModelSelect(select, models, defaultModel, storageKey) {
+  if (!select || !models) return;
+  const saved = localStorage.getItem(storageKey);
+  const chosen = saved && saved in models ? saved : defaultModel;
+  select.innerHTML = "";
+  for (const [id, desc] of Object.entries(models)) {
+    const opt = document.createElement("option");
+    opt.value = id;
+    opt.textContent = desc ? `${id} — ${desc}` : id;
+    if (id === chosen) opt.selected = true;
+    select.appendChild(opt);
+  }
+}
+
+if (convoModelSelect) {
+  convoModelSelect.addEventListener("change", () => {
+    localStorage.setItem(CONVO_MODEL_KEY, convoModelSelect.value);
+  });
+}
+
+if (simulModelSelect) {
+  simulModelSelect.addEventListener("change", () => {
+    localStorage.setItem(SIMUL_MODEL_KEY, simulModelSelect.value);
+    updateGlossarySimulNote();
+  });
+}
+
+function getPausePreset() {
+  return (pausePresetSelect && pausePresetSelect.value) || localStorage.getItem(PAUSE_PRESET_KEY) || "";
+}
+
+function populatePauseSelect(presets, defaultPreset) {
+  if (!pausePresetSelect || !presets) return;
+  const saved = localStorage.getItem(PAUSE_PRESET_KEY);
+  const chosen = saved && saved in presets ? saved : defaultPreset;
+  pausePresetSelect.innerHTML = "";
+  for (const [id, label] of Object.entries(presets)) {
+    const opt = document.createElement("option");
+    opt.value = id;
+    opt.textContent = label;
+    if (id === chosen) opt.selected = true;
+    pausePresetSelect.appendChild(opt);
+  }
+}
+
+if (pausePresetSelect) {
+  pausePresetSelect.addEventListener("change", () => {
+    localStorage.setItem(PAUSE_PRESET_KEY, pausePresetSelect.value);
+  });
+}
+
+function updateModelBadges() {
+  if (convoModelBadge) convoModelBadge.classList.toggle("hidden", simulMode);
+  if (simulModelBadge) simulModelBadge.classList.toggle("hidden", !simulMode);
+}
+
 function updateModelDisplay() {
-  const el = document.getElementById("modelNameDisplay");
-  if (el) el.textContent = (simulMode ? window._simulModelName : window._modelName) || "";
+  updateModelBadges();
 }
 
 document.getElementById("openOverlay").addEventListener("click", () => {

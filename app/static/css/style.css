@@ -889,6 +889,12 @@ button {
   color: #5f4b00;
 }
 
+.glossary-simul-note.is-supported {
+  background: #e6f4ea;
+  border-color: #a8dab5;
+  color: #137333;
+}
+
 .glossary-current {
   border: 1px solid var(--border-color);
   border-radius: 8px;
@@ -1119,9 +1125,24 @@ button {
 
 .audio-actions button:hover { filter: brightness(0.95); }
 
-.model-name {
-  font-size: 0.85rem;
-  color: var(--agent-text-color);
-  font-family: monospace;
+.audio-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.model-active-badge {
+  font-size: 0.7rem;
+  font-weight: 600;
+  padding: 0.1rem 0.48rem;
+  border-radius: 999px;
+  background: #e6f4ea;
+  color: #137333;
+  letter-spacing: 0.02em;
+}
+
+.model-active-badge.hidden {
+  display: none;
 }
 

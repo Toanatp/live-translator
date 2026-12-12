@@ -149,7 +149,82 @@ def _glossary_section(entries: list[GlossaryEntry]) -> str:
 
 
 MODEL = os.getenv("DEMO_AGENT_MODEL", "gemini-3.1-flash-live-preview")
-SIMUL_MODEL = "gemini-3.5-live-translate-preview"
+SIMUL_MODEL = os.getenv("DEMO_SIMUL_MODEL", "gemini-4-live-translate")
+
+# Whitelisted selectable models per mode. Like VOICES below, unknown model names
+# from a client are rejected and fall back to the server default so an invalid
+# string cannot wedge session_loop in an endless reconnect loop.
+AGENT_MODELS: dict[str, str] = {
+    "gemini-3.1-flash-live-preview": "Fast & low latency (Default)",
+    "gemini-4-live": "Gemini 4 — higher accuracy",
+}
+if MODEL not in AGENT_MODELS:
+    AGENT_MODELS = {MODEL: "Configured default", **AGENT_MODELS}
+
+SIMUL_MODELS: dict[str, str] = {
+    "gemini-4-live-translate": "Gemini 4 — glossary & noise filter (Default)",
+    "gemini-3.5-live-translate-preview": "Gemini 3.5 Preview — legacy (no glossary)",
+}
+if SIMUL_MODEL not in SIMUL_MODELS:
+    SIMUL_MODELS = {SIMUL_MODEL: "Configured default", **SIMUL_MODELS}
+
+# Legacy Simul models that do not accept system_instruction in LiveConnectConfig.
+_SIMUL_NO_SYS_INSTRUCTION = {"gemini-3.5-live-translate-preview"}
+
+
+def simul_supports_glossary(model_name: str) -> bool:
+    """Return True if *model_name* accepts system_instruction for glossary steering."""
+    return model_name not in _SIMUL_NO_SYS_INSTRUCTION
+
+
+def resolve_agent_model(name: str | None) -> str:
+    """Return canonical conversation/agent model if whitelisted, else MODEL."""
+    if not name:
+        return MODEL
+    cleaned = name.strip().lower()
+    for candidate in AGENT_MODELS:
+        if candidate.lower() == cleaned:
+            return candidate
+    return MODEL
+
+
+def resolve_simul_model(name: str | None) -> str:
+    """Return canonical Simul model if whitelisted, else SIMUL_MODEL."""
+    if not name:
+        return SIMUL_MODEL
+    cleaned = name.strip().lower()
+    for candidate in SIMUL_MODELS:
+        if candidate.lower() == cleaned:
+            return candidate
+    return SIMUL_MODEL
+
+
+DEFAULT_PAUSE_PRESET = "natural"
+
+# Whitelisted server-side VAD pause tolerance presets for Conversation mode.
+# Controls how long the speaker can pause mid-thought before the model translates.
+PAUSE_PRESETS: dict[str, str] = {
+    "fast": "Fast (600 ms) — short phrases",
+    "natural": "Natural (1100 ms) — breathing & clause pauses (Default)",
+    "patient": "Long thought (1800 ms) — numbers, codes & thinking pauses",
+}
+
+# Maps preset -> (use_low_end_sensitivity, silence_duration_ms, prefix_padding_ms)
+PAUSE_VAD_PARAMS: dict[str, tuple[bool, int, int]] = {
+    "fast": (False, 600, 250),
+    "natural": (True, 1100, 300),
+    "patient": (True, 1800, 350),
+}
+
+
+def resolve_pause_preset(name: str | None) -> str:
+    """Return *name* if it is a known pause preset, else DEFAULT_PAUSE_PRESET."""
+    if not name:
+        return DEFAULT_PAUSE_PRESET
+    cleaned = name.strip().lower()
+    if cleaned in PAUSE_PRESETS:
+        return cleaned
+    return DEFAULT_PAUSE_PRESET
 
 # The 30 prebuilt voices the Live API exposes, with the tone descriptor Google
 # publishes for each. Both MODEL and SIMUL_MODEL accept any of them.
@@ -387,6 +462,36 @@ def _glossary_section_bidi(entries: list[GlossaryEntry]) -> str:
         "\n\nUse the following glossary for specific terms, in either direction. "
         "Match each term case-insensitively; whenever you hear one side of a pair, "
         "always render it as the other side in your translation:\n" + lines
+    )
+
+
+def build_simul_instruction(
+    target_lang: str = "ja",
+    glossary_entries: list[GlossaryEntry] | None = None,
+) -> str | None:
+    """Build a translation-scoped system instruction for Simul models that support it.
+
+    Live Translate models accept terminology, tone, and register guidance in
+    system_instruction, while TranslationConfig handles target language routing
+    and echo suppression. Returns None when the glossary is empty.
+    """
+    entries = (
+        glossary_entries if glossary_entries is not None else load_default_glossary()
+    )
+    if not entries:
+        return None
+    target_code = simul_language_code(target_lang)
+    target_name = SIMUL_LANGUAGES.get(target_code) or LANGUAGES.get(
+        target_lang, target_lang
+    )
+    lines = "\n".join(f"- {src} ↔ {tgt}" for src, tgt, _ in entries)
+    return (
+        f"You are translating live speech into {target_name}, preserving the "
+        f"speaker's natural tone and clarity.\n\n"
+        f"Follow this glossary for specific terms (match case-insensitively; "
+        f"when you hear either side of a pair, use the appropriate "
+        f"{target_name} form in your translation):\n"
+        + lines
     )
 
 
