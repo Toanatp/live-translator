@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  TranscriptAccumulator,
   computeRms,
   rmsToMeterLevel,
   smoothMeterLevel,
@@ -105,4 +106,45 @@ test("describeSessionState explains every reason why the app is silent", () => {
     tone: "ok",
     text: "Listening — Vietnamese (Tiếng Việt) ⇄ English",
   });
+});
+
+test("TranscriptAccumulator preserves multi-clause finished segments and trailing deltas", () => {
+  // 1. Multiple finalized sub-segments in one long spoken turn
+  const multi = new TranscriptAccumulator();
+  multi.feed("Shop OLED thì sử dụng các màn dẻo này.", true);
+  multi.feed("Còn hard OLED thì sử dụng chất màn cứng.", true);
+  multi.feed("Riêng tần số quét là 120 Hz. Thì còn tùy thuộc vào cái thông số", true);
+  multi.feed("của từng loại màn hình thay thế ạ.", true);
+  assert.equal(
+    multi.value,
+    "Shop OLED thì sử dụng các màn dẻo này. Còn hard OLED thì sử dụng chất màn cứng. Riêng tần số quét là 120 Hz. Thì còn tùy thuộc vào cái thông số của từng loại màn hình thay thế ạ."
+  );
+
+  // 2. Streamed partials followed by a trailing delta with finished=true
+  const delta = new TranscriptAccumulator();
+  delta.feed("Riêng tần số quét 120 Hz ", false);
+  delta.feed("thì còn tùy thuộc vào thông số", false);
+  delta.feed(" của từng loại màn hình thay thế ạ.", true);
+  assert.equal(
+    delta.value,
+    "Riêng tần số quét 120 Hz thì còn tùy thuộc vào thông số của từng loại màn hình thay thế ạ."
+  );
+
+  // 3. Streamed partials superseded by a revised full segment (no duplication)
+  const revised = new TranscriptAccumulator();
+  revised.feed("Shop OLED sử dụng ", false);
+  revised.feed("chất màn dẻo", false);
+  revised.feed("Soft OLED sử dụng chất nền dẻo.", true);
+  revised.feed("Còn Hard OLED sử dụng chất nền cứng.", true);
+  assert.equal(
+    revised.value,
+    "Soft OLED sử dụng chất nền dẻo. Còn Hard OLED sử dụng chất nền cứng."
+  );
+
+  // 4. CJK partial replacement
+  const cjk = new TranscriptAccumulator();
+  cjk.feed("をク", false);
+  cjk.feed("バネティ", false);
+  cjk.feed("をクバネティスに移行しています。", true);
+  assert.equal(cjk.value, "をクバネティスに移行しています。");
 });

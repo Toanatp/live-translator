@@ -107,7 +107,7 @@ class ModelSelectionTest(unittest.TestCase):
         aad = self.captured_calls[-1]["config"].realtime_input_config.automatic_activity_detection
         self.assertFalse(aad.disabled)
         self.assertEqual(aad.silence_duration_ms, 1100)
-        self.assertEqual(aad.prefix_padding_ms, 300)
+        self.assertEqual(aad.prefix_padding_ms, 350)
         self.assertEqual(str(aad.end_of_speech_sensitivity), "EndSensitivity.END_SENSITIVITY_LOW")
 
         # 2. 'patient' preset waits 1800ms

@@ -211,9 +211,9 @@ PAUSE_PRESETS: dict[str, str] = {
 
 # Maps preset -> (use_low_end_sensitivity, silence_duration_ms, prefix_padding_ms)
 PAUSE_VAD_PARAMS: dict[str, tuple[bool, int, int]] = {
-    "fast": (False, 600, 250),
-    "natural": (True, 1100, 300),
-    "patient": (True, 1800, 350),
+    "fast": (False, 600, 300),
+    "natural": (True, 1100, 350),
+    "patient": (True, 1800, 400),
 }
 
 

@@ -8,7 +8,11 @@
 
 import { startAudioPlayerWorklet, playSpeakerTestChime } from "./audio-player.js";
 import { startAudioRecorderWorklet, getMicStream } from "./audio-recorder.js";
-import { MicLevelMonitor, describeSessionState } from "./audio-diagnostics.js";
+import {
+  MicLevelMonitor,
+  TranscriptAccumulator,
+  describeSessionState,
+} from "./audio-diagnostics.js";
 
 const userId = "demo-user";
 let sessionId = "demo-session-" + Math.random().toString(36).substring(7);
@@ -377,11 +381,10 @@ let currentMessageId = null;
 let currentBubbleElement = null;
 let currentInputTranscriptionId = null;
 let currentInputTranscriptionElement = null;
-let currentInputRawText = "";
+const inputAccumulator = new TranscriptAccumulator();
 let currentOutputTranscriptionId = null;
 let currentOutputTranscriptionElement = null;
-let currentOutputRawText = "";
-let inputTranscriptionFinished = false;
+const outputAccumulator = new TranscriptAccumulator();
 let hasOutputTranscriptionInTurn = false;
 let simulIdleTimer = null;
 const SIMUL_IDLE_MS = 2000;
@@ -403,11 +406,10 @@ function finalizeTurn() {
   currentBubbleElement = null;
   currentInputTranscriptionId = null;
   currentInputTranscriptionElement = null;
-  currentInputRawText = "";
+  inputAccumulator.reset();
   currentOutputTranscriptionId = null;
   currentOutputTranscriptionElement = null;
-  currentOutputRawText = "";
-  inputTranscriptionFinished = false;
+  outputAccumulator.reset();
   hasOutputTranscriptionInTurn = false;
   sawInputInTurn = false;
 }
@@ -552,52 +554,39 @@ function connectWebsocket() {
   websocket.onmessage = function (event) {
     const serverMsg = JSON.parse(event.data);
 
-    // Handle turn complete
-    if (serverMsg.turnComplete === true) {
-      if (simulIdleTimer) { clearTimeout(simulIdleTimer); simulIdleTimer = null; }
-      finalizeTurn();
-      overlayChannel.postMessage({ type: "turnComplete" });
-      return;
-    }
-
-    // Handle input transcription (user's spoken words)
+    // Handle input transcription (user's spoken words). Do not lock out later
+    // chunks after an intermediate `finished: true` — multi-clause utterances
+    // stream multiple finalized sub-segments within a single turn.
     if (serverMsg.inputTranscription && serverMsg.inputTranscription.text) {
       const transcriptionText = serverMsg.inputTranscription.text;
-      const isFinished = serverMsg.inputTranscription.finished;
+      const isFinished = Boolean(serverMsg.inputTranscription.finished);
+      sawInputInTurn = true;
+      const fullInput = inputAccumulator.feed(transcriptionText, isFinished);
+      const renderedInput = applyDisplayMap(cleanCJKSpaces(fullInput));
 
-      if (transcriptionText && !inputTranscriptionFinished) {
-        sawInputInTurn = true;
-        if (currentInputTranscriptionId == null) {
-          currentInputTranscriptionId = Math.random().toString(36).substring(7);
-          currentInputRawText = transcriptionText;
-          currentInputTranscriptionElement = createMessageBubble(cleanCJKSpaces(currentInputRawText), true, !isFinished);
-          currentInputTranscriptionElement.id = currentInputTranscriptionId;
-          currentInputTranscriptionElement.classList.add("transcription");
-          messagesDiv.appendChild(currentInputTranscriptionElement);
-        } else {
-          if (isFinished) {
-            currentInputRawText = transcriptionText;
-          } else {
-            currentInputRawText += transcriptionText;
-          }
-          updateMessageBubble(currentInputTranscriptionElement, cleanCJKSpaces(currentInputRawText), !isFinished);
-        }
-
-        if (isFinished) {
-          currentInputTranscriptionId = null;
-          currentInputTranscriptionElement = null;
-          currentInputRawText = "";
-          inputTranscriptionFinished = true;
-        }
-        scrollToBottom();
-        resetSimulIdleTimer();
+      if (currentInputTranscriptionId == null) {
+        currentInputTranscriptionId = Math.random().toString(36).substring(7);
+        currentInputTranscriptionElement = createMessageBubble(renderedInput, true, !isFinished);
+        currentInputTranscriptionElement.id = currentInputTranscriptionId;
+        currentInputTranscriptionElement.classList.add("transcription");
+        messagesDiv.appendChild(currentInputTranscriptionElement);
+      } else {
+        updateMessageBubble(currentInputTranscriptionElement, renderedInput, !isFinished);
       }
+
+      if (simulMode && isFinished && fullInput.length >= 260) {
+        currentInputTranscriptionId = null;
+        currentInputTranscriptionElement = null;
+        inputAccumulator.reset();
+      }
+      scrollToBottom();
+      resetSimulIdleTimer();
     }
 
     // Handle output transcription (translated speech)
     if (serverMsg.outputTranscription && serverMsg.outputTranscription.text) {
       const transcriptionText = serverMsg.outputTranscription.text;
-      const isFinished = serverMsg.outputTranscription.finished;
+      const isFinished = Boolean(serverMsg.outputTranscription.finished);
       hasOutputTranscriptionInTurn = true;
       if (simulSkippedTarget) {
         simulSkippedTarget = false;
@@ -605,37 +594,30 @@ function connectWebsocket() {
         refreshSessionStatus();
       }
 
-      if (transcriptionText) {
-        if (currentOutputTranscriptionId == null) {
-          currentOutputTranscriptionId = Math.random().toString(36).substring(7);
-          currentOutputRawText = transcriptionText;
-          currentOutputTranscriptionElement = createMessageBubble(applyDisplayMap(currentOutputRawText), false, !isFinished);
-          currentOutputTranscriptionElement.id = currentOutputTranscriptionId;
-          currentOutputTranscriptionElement.classList.add("transcription");
-          messagesDiv.appendChild(currentOutputTranscriptionElement);
-        } else {
-          if (isFinished) {
-            currentOutputRawText = transcriptionText;
-            updateMessageBubble(currentOutputTranscriptionElement, applyDisplayMap(currentOutputRawText), false);
-          } else {
-            currentOutputRawText += transcriptionText;
-            updateMessageBubble(currentOutputTranscriptionElement, applyDisplayMap(currentOutputRawText), true);
-          }
-        }
-
-        overlayChannel.postMessage({
-          type: "outputTranscription",
-          text: applyDisplayMap(currentOutputRawText),
-          finished: isFinished,
-        });
-        if (isFinished) {
-          currentOutputTranscriptionId = null;
-          currentOutputTranscriptionElement = null;
-          currentOutputRawText = "";
-        }
-        scrollToBottom();
-        resetSimulIdleTimer();
+      const fullOutput = outputAccumulator.feed(transcriptionText, isFinished);
+      const renderedOutput = applyDisplayMap(fullOutput);
+      if (currentOutputTranscriptionId == null) {
+        currentOutputTranscriptionId = Math.random().toString(36).substring(7);
+        currentOutputTranscriptionElement = createMessageBubble(renderedOutput, false, !isFinished);
+        currentOutputTranscriptionElement.id = currentOutputTranscriptionId;
+        currentOutputTranscriptionElement.classList.add("transcription");
+        messagesDiv.appendChild(currentOutputTranscriptionElement);
+      } else {
+        updateMessageBubble(currentOutputTranscriptionElement, renderedOutput, !isFinished);
       }
+
+      overlayChannel.postMessage({
+        type: "outputTranscription",
+        text: renderedOutput,
+        finished: isFinished,
+      });
+      if (simulMode && isFinished && fullOutput.length >= 260) {
+        currentOutputTranscriptionId = null;
+        currentOutputTranscriptionElement = null;
+        outputAccumulator.reset();
+      }
+      scrollToBottom();
+      resetSimulIdleTimer();
     }
 
     // Speaker resumed talking while an earlier model turn was playing: flush
@@ -685,6 +667,14 @@ function connectWebsocket() {
           scrollToBottom();
         }
       }
+    }
+
+    // Process turnComplete AFTER transcription/content fields on the same
+    // envelope so trailing chunks or flushed glossary tails are never dropped.
+    if (serverMsg.turnComplete === true) {
+      if (simulIdleTimer) { clearTimeout(simulIdleTimer); simulIdleTimer = null; }
+      finalizeTurn();
+      overlayChannel.postMessage({ type: "turnComplete" });
     }
   };
 
@@ -1140,9 +1130,9 @@ function pttUp() {
   startAudioButton.classList.remove("ptt-active");
   startAudioButton.textContent = "Hold to Talk";
   if (pttTailTimeout) clearTimeout(pttTailTimeout);
-  // With manual VAD the server waits for explicit activityEnd, so we only need
-  // a brief 250ms tail to flush the final syllable out of the AudioWorklet.
-  const tailMs = activeManualVad ? 250 : 1500;
+  // With manual VAD the server waits for explicit activityEnd; keep 550ms tail
+  // so final words spoken right as the key is released are never clipped.
+  const tailMs = activeManualVad ? 550 : 1500;
   pttTailTimeout = setTimeout(() => {
     is_audio = false;
     pttTailTimeout = null;

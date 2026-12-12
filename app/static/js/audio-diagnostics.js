@@ -44,6 +44,81 @@ export function smoothMeterLevel(previous, target) {
   return next < 0.005 ? 0 : Math.min(1, next);
 }
 
+const _CJK_CHAR =
+  /[\u3000-\u303f\u3040-\u309f\u30a0-\u30ff\u4e00-\u9faf\uff00-\uffef]/;
+
+function _needsSpaceBetween(left, right) {
+  if (!left || !right) return false;
+  if (/\s$/.test(left) || /^\s/.test(right)) return false;
+  const lastChar = left[left.length - 1];
+  const firstChar = right[0];
+  if (_CJK_CHAR.test(lastChar) || _CJK_CHAR.test(firstChar)) return false;
+  if (/^[.,!?;:)\]}»”’]/.test(right)) return false;
+  return true;
+}
+
+function _joinSegments(left, right) {
+  if (!left) return right || "";
+  if (!right) return left;
+  return _needsSpaceBetween(left, right) ? `${left} ${right}` : `${left}${right}`;
+}
+
+function _isSupersedingSegment(partial, finishedText) {
+  const p = partial.trim().toLowerCase();
+  const f = finishedText.trim().toLowerCase();
+  if (!p || !f) return false;
+  if (f.startsWith(p)) return true;
+  if (f.length < p.length * 0.6) return false;
+  const n = p.length >= 6 ? 3 : 2;
+  if (p.length < n) return f.includes(p);
+  let total = 0;
+  let hits = 0;
+  for (let i = 0; i <= p.length - n; i++) {
+    total++;
+    if (f.includes(p.slice(i, i + n))) hits++;
+  }
+  return total > 0 && hits / total >= 0.55;
+}
+
+/**
+ * Stitch append-only partial chunks and finalized sub-segments across a spoken
+ * turn without locking out trailing clauses that arrive after an intermediate
+ * `finished: true` event.
+ */
+export class TranscriptAccumulator {
+  constructor() {
+    this.committed = "";
+    this.partial = "";
+  }
+
+  feed(text, isFinished = false) {
+    if (!text) return this.value;
+    if (!isFinished) {
+      this.partial += text;
+      return this.value;
+    }
+    if (!this.partial) {
+      this.committed = _joinSegments(this.committed, text);
+    } else if (_isSupersedingSegment(this.partial, text)) {
+      this.committed = _joinSegments(this.committed, text);
+      this.partial = "";
+    } else {
+      this.committed = _joinSegments(this.committed, this.partial + text);
+      this.partial = "";
+    }
+    return this.value;
+  }
+
+  get value() {
+    return this.committed + this.partial;
+  }
+
+  reset() {
+    this.committed = "";
+    this.partial = "";
+  }
+}
+
 /**
  * Resolve a clear, single-line human explanation of the current session state,
  * prioritizing any reason why the app is currently silent.
