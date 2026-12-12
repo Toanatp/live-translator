@@ -106,12 +106,16 @@ def speak(host, guest, role, fixture, expected):
         captions = host.locator(f".entry.{role}").all_inner_texts()
         packets = host.evaluate("testUpstream")[role]
         raise AssertionError(f"{role}: expected {expected.pattern!r}, got {captions!r}; voiced packets sent: {packets}") from None
-    expect(guest.locator(caption).nth(position)).to_contain_text(expected, timeout=10000)
+    if role == "host":
+        expect(guest.locator(caption).nth(position)).to_contain_text(expected, timeout=10000)
+    else:
+        expect(guest.locator(caption).nth(position)).not_to_be_empty(timeout=10000)
     listener.wait_for_function("before => testPlayback.packets > before", arg=received_before)
     listener.wait_for_function("performance.now() > testPlayback.until + 2500", timeout=24000)
     assert sender.evaluate("testPlayback.packets") == sent_before, "Audio leaked to the speaking device"
     text = host.locator(caption).nth(position).inner_text()
-    expect(guest.locator(caption).nth(position)).to_have_text(text)
+    guest_text = text if role == "host" else host.locator(f".entry.{role} p").nth(position * 2).inner_text()
+    expect(guest.locator(caption).nth(position)).to_have_text(guest_text)
     print(f"  {role}: {text}", flush=True)
 
 

@@ -1,165 +1,339 @@
 <!doctype html>
-<html lang="en">
+<html lang="vi">
   <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Live Translator</title>
     <link rel="stylesheet" href="/static/css/style.css">
     <script src="/static/js/app.js" type="module"></script>
   </head>
 
   <body>
-    <header>
+    <header class="app-header">
       <div class="title-row">
-        <h1>Live Translator</h1>
-        <span class="subtitle">powered by Gemini Live API</span>
-        <a class="github-link" href="https://github.com/kazunori279/live-translator" target="_blank" rel="noopener" title="View on GitHub">
-          <svg height="20" width="20" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
-        </a>
+        <span class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="brandBlueA" x1="2" y1="4" x2="26" y2="26" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#38bdf8"/>
+                <stop offset="1" stop-color="#2563eb"/>
+              </linearGradient>
+              <linearGradient id="brandBlueB" x1="12" y1="12" x2="34" y2="34" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#60a5fa"/>
+                <stop offset="1" stop-color="#1d4ed8"/>
+              </linearGradient>
+            </defs>
+            <path d="M14 14h14a5 5 0 0 1 5 5v6a5 5 0 0 1-5 5h-2v3.2a.8.8 0 0 1-1.32.6L20.5 30H14a5 5 0 0 1-5-5v-6a5 5 0 0 1 5-5Z" fill="url(#brandBlueB)" opacity="0.9"/>
+            <path d="M8 5h15a5 5 0 0 1 5 5v7a5 5 0 0 1-5 5H13.5l-4.2 3.8A.8.8 0 0 1 8 25.2V22a5 5 0 0 1-5-5v-7a5 5 0 0 1 5-5Z" fill="url(#brandBlueA)"/>
+            <circle cx="11.5" cy="13.5" r="1.6" fill="#fff"/>
+            <circle cx="15.5" cy="13.5" r="1.6" fill="#fff"/>
+            <circle cx="19.5" cy="13.5" r="1.6" fill="#fff"/>
+          </svg>
+        </span>
+        <div class="brand-text">
+          <h1>Live Translator</h1>
+          <span class="subtitle">Dịch hội thoại trực tiếp 2 chiều</span>
+        </div>
       </div>
       <div class="header-controls">
-        <button id="openAudio" class="toggle-console-btn">Voice & Audio</button>
-        <button id="openGlossary" class="toggle-console-btn">Glossary</button>
-        <button id="openOverlay" class="toggle-console-btn">Caption</button>
-        <a class="toggle-console-btn" href="/dual" style="text-decoration:none;color:inherit">Dual Device</a>
-        <div class="connection-status">
+        <div class="header-actions">
+          <button id="openAudio" type="button" class="toggle-console-btn">Cài đặt</button>
+          <button id="openGlossary" type="button" class="toggle-console-btn">Thuật ngữ</button>
+          <a id="openDual" class="toggle-console-btn" href="/dual">2 thiết bị</a>
+          <button id="openOverlay" type="button" class="toggle-console-btn" title="Mở cửa sổ phụ đề trực tiếp">Phụ đề</button>
+        </div>
+        <div class="connection-status" id="connectionStatusPill" role="status" aria-live="polite">
           <span class="status-indicator connecting" id="statusIndicator"></span>
-          <span id="statusText">Connecting...</span>
+          <span id="statusText">Đang kết nối…</span>
         </div>
       </div>
     </header>
 
+    <!-- Glossary Modal (04-thuat-ngu) -->
     <div class="modal-overlay hidden" id="glossaryOverlay">
-      <div class="modal" role="dialog" aria-labelledby="glossaryTitle">
+      <div class="modal modal-wide" role="dialog" aria-labelledby="glossaryTitle">
         <div class="modal-header">
-          <h2 id="glossaryTitle">Glossary</h2>
-          <button class="modal-close" id="closeGlossary" aria-label="Close">×</button>
+          <div class="modal-title-group">
+            <span class="modal-icon-badge" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v16m8.001-2A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2a5 5 0 0 1 4-2z"/></svg>
+            </span>
+            <div>
+              <h2 id="glossaryTitle">Thuật ngữ (Glossary)</h2>
+              <p class="modal-subtitle">Đồng nhất cách dịch các thuật ngữ thường dùng (thiết bị, dịch vụ, thương hiệu…)</p>
+            </div>
+          </div>
+          <button class="modal-close" id="closeGlossary" type="button" aria-label="Đóng">×</button>
         </div>
         <div class="modal-body">
-          <div id="glossarySimulNote" class="glossary-simul-note" style="display:none">
-            <strong>Simultaneous mode:</strong> The translation model does not
-            use the glossary — it will translate terms in its own way. However,
-            display replacements still work: if the model's output contains a
-            glossary <em>target</em> term, it will be replaced with the
-            <em>transcription</em> column on screen and in captions.
+          <div id="glossarySimulNote" class="glossary-simul-note" style="display:none"></div>
+
+          <div class="glossary-toolbar">
+            <div class="glossary-toolbar-actions">
+              <button id="toggleAddTermBtn" type="button" class="btn-primary-sm">+ Thêm thuật ngữ</button>
+              <label class="btn-secondary-sm file-btn-label" for="glossaryFile">Nhập CSV</label>
+              <input type="file" id="glossaryFile" accept=".csv,text/csv" hidden />
+              <button id="exportGlossaryCsv" type="button" class="btn-secondary-sm">Xuất CSV</button>
+              <button id="resetGlossary" type="button" class="btn-ghost-sm">Mặc định</button>
+            </div>
+            <div class="glossary-search-box">
+              <input type="search" id="glossarySearch" placeholder="Tìm thuật ngữ…" autocomplete="off" />
+            </div>
           </div>
-          <p class="modal-hint">
-            Replace this browser's glossary by loading a UTF-8 CSV with one
-            <code>source,target[,transcription]</code> per line. The optional
-            third column controls how the term appears in the on-screen
-            transcript — useful when you want a katakana pronunciation
-            (<code>target</code>) but a Latin display label
-            (<code>transcription</code>), e.g. <code>Vertex
-            AI,バーテックスエーアイ,Vertex AI</code>. The glossary is stored
-            locally in your browser and sent with each new session — it never
-            affects other users. Changes take effect on the next session
-            (click <strong>Start Audio</strong> again, or change languages).
-          </p>
+
+          <form id="glossaryAddForm" class="glossary-add-form hidden" autocomplete="off">
+            <input type="text" id="newTermSource" placeholder="Thuật ngữ gốc (VD: Bảo hành)" required />
+            <input type="text" id="newTermTarget" placeholder="Bản dịch đọc (VD: Warranty)" required />
+            <input type="text" id="newTermDisplay" placeholder="Hiển thị (tùy chọn)" />
+            <div class="glossary-add-actions">
+              <button type="submit" class="btn-primary-sm">Lưu</button>
+              <button type="button" id="cancelAddTermBtn" class="btn-ghost-sm">Hủy</button>
+            </div>
+          </form>
+
           <div class="glossary-current">
             <div class="glossary-current-header">
-              <span>Current entries: <span id="glossaryCount">0</span></span>
+              <span>Tổng cộng: <strong id="glossaryCount">0</strong> thuật ngữ</span>
               <span id="glossaryStatus" class="glossary-status"></span>
             </div>
             <div id="glossaryList" class="glossary-list"></div>
           </div>
-          <div class="glossary-upload">
-            <label class="file-label" for="glossaryFile">Choose .csv file</label>
-            <input type="file" id="glossaryFile" accept=".csv,text/csv" />
-            <button id="uploadGlossary" type="button">Load &amp; replace</button>
-            <button id="resetGlossary" type="button" class="glossary-reset">Reset to defaults</button>
-          </div>
+          <p class="modal-hint-foot">
+            Thay đổi áp dụng ở phiên dịch tiếp theo (hoặc khi chuyển ngôn ngữ). Lưu cục bộ trên trình duyệt này.
+          </p>
         </div>
       </div>
     </div>
 
+    <!-- Loading Overlay -->
     <div class="modal-overlay hidden" id="loadingOverlay">
-      <div class="modal loading-modal" role="dialog" aria-labelledby="loadingTitle">
+      <div class="modal loading-modal" role="dialog" aria-labelledby="loadingText">
         <div class="modal-body loading-body">
           <div class="loading-spinner"></div>
-          <p id="loadingText">Starting audio. Please wait...</p>
+          <p id="loadingText">Đang khởi động micro…</p>
         </div>
       </div>
     </div>
 
+    <!-- Unified Settings Modal (02-cai-dat-tong-quan + 03-am-thanh-giong-noi) -->
     <div class="modal-overlay hidden" id="audioOverlay">
-      <div class="modal" role="dialog" aria-labelledby="audioTitle">
+      <div class="modal modal-settings" role="dialog" aria-labelledby="audioTitle">
         <div class="modal-header">
-          <h2 id="audioTitle">Voice & Audio Settings</h2>
-          <button class="modal-close" id="closeAudio" aria-label="Close">&times;</button>
+          <div class="modal-title-group">
+            <span class="modal-icon-badge" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            </span>
+            <div>
+              <h2 id="audioTitle">Cài đặt</h2>
+              <p class="modal-subtitle">Thiết bị âm thanh, chế độ hội thoại và model AI</p>
+            </div>
+          </div>
+          <button class="modal-close" id="closeAudio" type="button" aria-label="Đóng">&times;</button>
         </div>
-        <div class="modal-body">
-          <p class="modal-hint" id="audioHint"></p>
-          <div class="audio-setting">
-            <label for="audioInputSelect">Microphone</label>
-            <select id="audioInputSelect"></select>
-            <div class="mic-test-panel" aria-live="polite">
-              <div class="mic-meter-track" role="progressbar" aria-label="Microphone input level" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="modalMicMeter">
-                <div class="mic-meter-fill" id="modalMicMeterFill"></div>
+
+        <div class="settings-shell">
+          <nav class="settings-nav" aria-label="Danh mục cài đặt">
+            <button type="button" class="settings-nav-item active" data-settings-tab="audio">
+              <span class="nav-ico nav-ico-mic" aria-hidden="true"></span>
+              <span>Âm thanh &amp; Giọng nói</span>
+            </button>
+            <button type="button" class="settings-nav-item" data-settings-tab="general">
+              <span class="nav-ico nav-ico-general" aria-hidden="true"></span>
+              <span>Tổng quan</span>
+            </button>
+            <button type="button" class="settings-nav-item" data-settings-tab="models">
+              <span class="nav-ico nav-ico-model" aria-hidden="true"></span>
+              <span>Model AI</span>
+            </button>
+          </nav>
+
+          <div class="settings-content">
+            <!-- Tab: Âm thanh & Giọng nói (default when clicking Mic pill or Settings) -->
+            <section class="settings-pane active" data-settings-pane="audio">
+              <div class="settings-pane-head">
+                <h3>Âm thanh &amp; Giọng nói</h3>
+                <p>Chọn micro, kiểm tra loa phát và điều chỉnh nhịp chờ hội thoại</p>
               </div>
-              <span class="audio-subnote" id="modalMicStatus">Speak to test microphone</span>
-            </div>
+              <p class="modal-hint" id="audioHint"></p>
+
+              <div class="settings-card">
+                <div class="audio-setting">
+                  <label for="audioInputSelect">Micro (thu âm)</label>
+                  <select id="audioInputSelect"></select>
+                  <div class="mic-test-panel" aria-live="polite">
+                    <div class="mic-meter-track" role="progressbar" aria-label="Mức âm lượng micro" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="modalMicMeter">
+                      <div class="mic-meter-fill" id="modalMicMeterFill"></div>
+                    </div>
+                    <span class="audio-subnote" id="modalMicStatus">Nói vào micro để kiểm tra mức âm</span>
+                  </div>
+                </div>
+
+                <div class="audio-setting">
+                  <label for="audioOutputSelect">Loa (phát dịch)</label>
+                  <div class="audio-row">
+                    <select id="audioOutputSelect"></select>
+                    <button id="testSpeakerBtn" type="button" class="audio-test-btn" title="Phát âm báo ngắn kiểm tra loa">Phát thử</button>
+                  </div>
+                  <span class="audio-subnote" id="speakerStatusNote"></span>
+                </div>
+              </div>
+
+              <div class="settings-card">
+                <div class="audio-setting">
+                  <label for="voiceModeSelect">Chế độ giọng đọc</label>
+                  <select id="voiceModeSelect">
+                    <option value="preset">Giọng đọc có sẵn (Preset voice)</option>
+                    <option value="match">Nhại theo giọng người nói (Match speaker)</option>
+                  </select>
+                  <span class="audio-subnote" id="voiceModeHint"></span>
+                </div>
+
+                <div class="audio-setting" id="presetVoiceSetting">
+                  <label for="voiceSelect">Giọng đọc (TTS)</label>
+                  <select id="voiceSelect"></select>
+                </div>
+
+                <div class="audio-setting">
+                  <label for="translationStyleSelect">Phong cách dịch</label>
+                  <select id="translationStyleSelect">
+                    <option value="neutral">Tự nhiên (Neutral)</option>
+                    <option value="professional">Chuyên nghiệp / Lịch sự (Professional)</option>
+                  </select>
+                  <span class="audio-subnote" id="translationStyleHint" hidden>Phong cách dịch không khả dụng ở bản Simul 3.5 cũ.</span>
+                </div>
+
+                <div class="audio-setting">
+                  <label for="pausePresetSelect">Nhịp chờ ngắt câu (Hội thoại)</label>
+                  <select id="pausePresetSelect"></select>
+                  <span class="audio-subnote">Thời gian AI chờ khi bạn nghỉ lấy hơi giữa câu trước khi bắt đầu dịch.</span>
+                </div>
+              </div>
+            </section>
+
+            <!-- Tab: Tổng quan (02-cai-dat-tong-quan) -->
+            <section class="settings-pane" data-settings-pane="general">
+              <div class="settings-pane-head">
+                <h3>Tổng quan</h3>
+                <p>Cấu hình nhanh cho phiên dịch hội thoại tại quầy hoặc phòng họp</p>
+              </div>
+
+              <div class="settings-card">
+                <div class="settings-group-title">Chế độ thoại</div>
+                <div class="mode-radio-grid">
+                  <button type="button" class="mode-radio-card active" id="modeCardContinuous" aria-pressed="true">
+                    <div class="mode-radio-top">
+                      <span class="mode-radio-ico mode-ico-wave" aria-hidden="true"></span>
+                      <span class="mode-radio-dot" aria-hidden="true"></span>
+                    </div>
+                    <strong>Dịch liên tục (mặc định)</strong>
+                    <span>Tự động lắng nghe và dịch hai chiều (phù hợp khi hội thoại tự nhiên)</span>
+                  </button>
+                  <button type="button" class="mode-radio-card" id="modeCardPtt" aria-pressed="false">
+                    <div class="mode-radio-top">
+                      <span class="mode-radio-ico mode-ico-hand" aria-hidden="true"></span>
+                      <span class="mode-radio-dot" aria-hidden="true"></span>
+                    </div>
+                    <strong>Nhấn để nói (Push to talk)</strong>
+                    <span>Giữ nút micro hoặc phím Space để nói, thả ra để dịch trọn câu</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="settings-card">
+                <div class="settings-group-title">Hiển thị &amp; Phát âm</div>
+                <label class="settings-switch-row">
+                  <div class="settings-switch-info">
+                    <strong>Simul (Dịch đuổi 1 chiều)</strong>
+                    <span>Tự nhận ngôn ngữ nói và dịch liên tục sang 1 ngôn ngữ đích</span>
+                  </div>
+                  <span class="ptt-toggle">
+                    <input type="checkbox" id="settingsSimulMirror">
+                    <span class="ptt-slider"></span>
+                  </span>
+                </label>
+                <label class="settings-switch-row">
+                  <div class="settings-switch-info">
+                    <strong>Tự động phát âm bản dịch</strong>
+                    <span>Đọc to kết quả dịch qua loa (tắt nếu chỉ cần xem phụ đề)</span>
+                  </div>
+                  <span class="ptt-toggle">
+                    <input type="checkbox" id="settingsAutoSpeakMirror" checked>
+                    <span class="ptt-slider"></span>
+                  </span>
+                </label>
+              </div>
+            </section>
+
+            <!-- Tab: Model AI -->
+            <section class="settings-pane" data-settings-pane="models">
+              <div class="settings-pane-head">
+                <h3>Model AI</h3>
+                <p>Lựa chọn phiên bản Gemini Live phù hợp cho từng chế độ dịch</p>
+              </div>
+
+              <div class="settings-card">
+                <div class="audio-setting">
+                  <div class="audio-label-row">
+                    <label for="convoModelSelect">Model Hội thoại 2 chiều (Conversation)</label>
+                    <span id="convoModelBadge" class="model-active-badge">Đang dùng</span>
+                  </div>
+                  <select id="convoModelSelect"></select>
+                </div>
+                <div class="audio-setting">
+                  <div class="audio-label-row">
+                    <label for="simulModelSelect">Model Dịch đuổi 1 chiều (Simul)</label>
+                    <span id="simulModelBadge" class="model-active-badge hidden">Đang dùng</span>
+                  </div>
+                  <select id="simulModelSelect"></select>
+                </div>
+              </div>
+            </section>
           </div>
-          <div class="audio-setting">
-            <label for="audioOutputSelect">Speaker</label>
-            <div class="audio-row">
-              <select id="audioOutputSelect"></select>
-              <button id="testSpeakerBtn" type="button" class="audio-test-btn" title="Play a short test chime on this speaker">Test</button>
-            </div>
-            <span class="audio-subnote" id="speakerStatusNote"></span>
-          </div>
-          <div class="audio-setting">
-            <div class="audio-label-row">
-              <label for="convoModelSelect">Conversation model</label>
-              <span id="convoModelBadge" class="model-active-badge">Active</span>
-            </div>
-            <select id="convoModelSelect"></select>
-          </div>
-          <div class="audio-setting">
-            <div class="audio-label-row">
-              <label for="simulModelSelect">Simul model</label>
-              <span id="simulModelBadge" class="model-active-badge hidden">Active</span>
-            </div>
-            <select id="simulModelSelect"></select>
-          </div>
-          <div class="audio-setting">
-            <label for="voiceModeSelect">Voice mode</label>
-            <select id="voiceModeSelect" aria-describedby="voiceModeHint">
-              <option value="preset">Preset voice</option>
-              <option value="match">Match speaker</option>
-            </select>
-            <span class="audio-subnote" id="voiceModeHint"></span>
-          </div>
-          <div class="audio-setting" id="presetVoiceSetting">
-            <label for="voiceSelect">Preset voice</label>
-            <select id="voiceSelect"></select>
-          </div>
-          <div class="audio-setting">
-            <label for="translationStyleSelect">Translation style</label>
-            <select id="translationStyleSelect" aria-describedby="translationStyleHint">
-              <option value="neutral">Neutral &amp; clear</option>
-              <option value="professional">Polite &amp; professional</option>
-            </select>
-            <span class="audio-subnote" id="translationStyleHint" hidden>Style guidance is available in Conversation and with Gemini 4 Live Translate.</span>
-          </div>
-          <div class="audio-setting">
-            <label for="pausePresetSelect">Pause tolerance (Conversation)</label>
-            <select id="pausePresetSelect"></select>
-            <span class="audio-subnote">How long AI waits during mid-sentence pauses before translating.</span>
-          </div>
-          <div class="audio-actions">
-            <button id="applyAudio" type="button">Change Voice and Audio Settings</button>
-          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button id="cancelAudio" type="button" class="btn-ghost-sm">Đóng</button>
+          <button id="applyAudio" type="button" class="btn-primary-md">Áp dụng &amp; Lưu</button>
         </div>
       </div>
     </div>
 
-    <div class="main-layout">
+    <!-- Main Host Workspace (01-giao-dien-chinh) -->
+    <main class="main-layout">
       <div class="container">
-        <div id="messages"></div>
+        <!-- Top Language Pair Bar -->
+        <section class="lang-bar-section" aria-label="Chọn ngôn ngữ dịch">
+          <span class="auto-detect-label" id="autoDetectLabel" style="display:none">
+            Dịch sang:
+            <small class="simul-echo-note">Giọng đã cùng ngôn ngữ đích sẽ được bỏ qua</small>
+          </span>
+          <div class="language-selector">
+            <div class="custom-select lang-pill lang-pill-host" id="sourceLangWrapper">
+              <span class="lang-avatar lang-avatar-host" aria-hidden="true"></span>
+              <button type="button" class="custom-select-trigger" id="sourceLangTrigger">English</button>
+              <div class="custom-select-dropdown" id="sourceLangDropdown"></div>
+              <input type="hidden" id="sourceLang" value="en">
+            </div>
+            <span class="lang-bidi-icon" id="bidiIcon" title="Dịch tự động hai chiều">⇄</span>
+            <div class="custom-select lang-pill lang-pill-guest" id="targetLangWrapper">
+              <span class="lang-avatar lang-avatar-guest" aria-hidden="true"></span>
+              <button type="button" class="custom-select-trigger" id="targetLangTrigger">Japanese (日本語)</button>
+              <div class="custom-select-dropdown" id="targetLangDropdown"></div>
+              <input type="hidden" id="targetLang" value="ja">
+            </div>
+            <div class="guest-actions" id="guestActions" hidden>
+              <button type="button" id="guestLangLockBtn" class="guest-lock-btn hidden" aria-pressed="false" title="Khóa ngôn ngữ khách"></button>
+              <button type="button" id="newGuestBtn" class="guest-reset-btn" title="Đặt lại nhận diện cho khách mới">Khách mới</button>
+            </div>
+          </div>
+        </section>
 
-        <div class="input-container">
+        <!-- Center Transcript Stream -->
+        <div id="messages" aria-live="polite"></div>
+
+        <!-- Bottom Hero Control Dock -->
+        <section class="input-container">
           <div class="session-status-strip" id="sessionStatusStrip">
-            <button type="button" class="mic-status-pill" id="micStatusPill" title="Open Voice &amp; Audio settings to test or switch devices">
+            <button type="button" class="mic-status-pill" id="micStatusPill" title="Nhấn để thử hoặc đổi micro &amp; loa">
               <span class="mic-pill-icon" aria-hidden="true"></span>
               <span class="mic-pill-name" id="activeMicName">System Default</span>
               <span class="mini-meter-track" aria-hidden="true">
@@ -168,68 +342,63 @@
             </button>
             <div class="session-state-badge" id="sessionStateBadge" data-tone="warn" role="status" aria-live="polite">
               <span class="session-state-dot" aria-hidden="true"></span>
-              <span id="sessionStateText">Connecting to server…</span>
+              <span id="sessionStateText">Đang kết nối…</span>
             </div>
           </div>
-          <div class="input-wrapper">
-            <!-- Simul is one-way into the target and stays silent on speech
-                 that is already in it, which on screen is indistinguishable
-                 from a broken session: the input transcription appears and
-                 then nothing follows. The note is the only thing saying that
-                 the silence is deliberate. -->
-            <span class="auto-detect-label" id="autoDetectLabel" style="display:none">
-              Translate to:
-              <small class="simul-echo-note">Speech already in this language is not translated</small>
-            </span>
-            <div class="language-selector">
-              <div class="custom-select" id="sourceLangWrapper">
-                <button class="custom-select-trigger" id="sourceLangTrigger">English</button>
-                <div class="custom-select-dropdown" id="sourceLangDropdown"></div>
-                <input type="hidden" id="sourceLang" value="en">
-              </div>
-              <!-- Conversation mode interprets both ways, so there is no
-                   direction to swap: this is a label, not a control. Hidden
-                   in Simul mode, which is one-way into the target language. -->
-              <span class="lang-bidi-icon" id="bidiIcon" title="Both directions are interpreted">⇄</span>
-              <div class="custom-select" id="targetLangWrapper">
-                <button class="custom-select-trigger" id="targetLangTrigger">Japanese (日本語)</button>
-                <div class="custom-select-dropdown" id="targetLangDropdown"></div>
-                <input type="hidden" id="targetLang" value="ja">
-              </div>
-              <div class="guest-actions" id="guestActions" hidden>
-                <button type="button" id="guestLangLockBtn" class="guest-lock-btn hidden" aria-label="Lock guest language" aria-pressed="false" title="Lock detected guest language"></button>
-                <button type="button" id="newGuestBtn" class="new-guest-btn">New guest</button>
-              </div>
-            </div>
-            <!-- Input and output each get their own button, side by side, so
-                 "which one am I silencing" is answered by the icon rather than
-                 by reading a label: a mic glyph and a speaker glyph, both
-                 struck through and greyed when muted. -->
-            <div class="av-controls">
-              <button type="button" id="startAudioButton" disabled>Start</button>
-              <!-- Available before Start as well as after: on a PA, or anywhere
-                   the translation is not meant to come out of this machine,
-                   pre-muting is the difference between silence and the first
-                   sentence going out loud before it can be stopped. -->
-              <button type="button" id="outputMuteButton" aria-pressed="false"
-                      title="Mute the translated speech">Sound on</button>
-            </div>
-            <div class="toggle-group">
-              <label class="ptt-toggle">
-                <input type="checkbox" id="simulToggle">
-                <span class="ptt-slider"></span>
-                <span class="ptt-label">Simul</span>
-              </label>
-              <label class="ptt-toggle">
-                <input type="checkbox" id="pttToggle" disabled>
-                <span class="ptt-slider"></span>
-                <span class="ptt-label">Push to Talk</span>
-              </label>
-            </div>
-          </div>
-        </div>
-      </div>
 
+          <div class="input-wrapper">
+            <div class="dock-left">
+              <button type="button" id="outputMuteButton" class="dock-pill-btn" aria-pressed="false" title="Tắt tiếng loa phát bản dịch">Loa phát: Bật</button>
+            </div>
+
+            <div class="dock-center">
+              <button type="button" id="startAudioButton" class="mic-orb-btn" disabled aria-label="Bắt đầu dịch">
+                <span class="mic-orb-ring" aria-hidden="true"></span>
+                <span class="mic-orb-glyph" aria-hidden="true"></span>
+              </button>
+              <span id="startAudioLabel" class="mic-orb-caption">Bắt đầu dịch (liên tục)</span>
+            </div>
+
+            <div class="dock-right">
+              <div class="toggle-group">
+                <label class="ptt-toggle">
+                  <span class="switch-ico switch-ico-cc" aria-hidden="true"></span>
+                  <span class="ptt-label">Simul</span>
+                  <input type="checkbox" id="simulToggle">
+                  <span class="ptt-slider"></span>
+                </label>
+                <span class="toggle-divider" aria-hidden="true"></span>
+                <label class="ptt-toggle">
+                  <span class="switch-ico switch-ico-mic" aria-hidden="true"></span>
+                  <span class="ptt-label">Push to talk</span>
+                  <input type="checkbox" id="pttToggle" disabled>
+                  <span class="ptt-slider"></span>
+                </label>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <!-- Subtle ambient wave matching reference mockup -->
+    <div class="ambient-waves" aria-hidden="true">
+      <svg viewBox="0 0 1440 160" preserveAspectRatio="none">
+        <defs>
+          <linearGradient id="hostWaveA" x1="0" y1="0" x2="1" y2="0.4">
+            <stop offset="0%" stop-color="#bfdbfe" stop-opacity="0.45"/>
+            <stop offset="50%" stop-color="#c7d2fe" stop-opacity="0.22"/>
+            <stop offset="100%" stop-color="#bfdbfe" stop-opacity="0.45"/>
+          </linearGradient>
+          <linearGradient id="hostWaveB" x1="0" y1="0" x2="1" y2="0.6">
+            <stop offset="0%" stop-color="#93c5fd" stop-opacity="0.32"/>
+            <stop offset="55%" stop-color="#ddd6fe" stop-opacity="0.18"/>
+            <stop offset="100%" stop-color="#93c5fd" stop-opacity="0.36"/>
+          </linearGradient>
+        </defs>
+        <path fill="url(#hostWaveA)" d="M0,92 C280,145 520,28 840,78 C1120,122 1280,55 1440,86 L1440,160 L0,160 Z"/>
+        <path fill="url(#hostWaveB)" d="M0,122 C340,70 640,152 980,104 C1210,72 1340,115 1440,104 L1440,160 L0,160 Z"/>
+      </svg>
     </div>
   </body>
 </html>

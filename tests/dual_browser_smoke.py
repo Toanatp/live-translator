@@ -60,7 +60,7 @@ def run():
             for pg in (host,guest):
                 pg.on("pageerror",lambda error:errors.append(str(error)))
             calls=[]; modes=[]
-            pcm=base64.b64encode(bytes(9600)).decode()
+            pcm=base64.b64encode(bytes([0, 8]) * 4800).decode()
             def mock(ws):
                 from urllib.parse import urlparse, parse_qs
                 params=parse_qs(urlparse(ws.url).query)
@@ -77,7 +77,7 @@ def run():
                     elif not spoken and any(data):
                         spoken=True
                         if source=="auto": ws.send(json.dumps({"detectedGuestLang":{"code":"en","name":"English","locked":False}}))
-                        inp,out=("Xin chào","Hello") if source=="vi" else ("Hello","Xin chào")
+                        inp,out=("Xin chào","Hello") if source=="vi" else ("My screen has a green line.","Màn hình của tôi có sọc xanh.")
                         ws.send(json.dumps({"inputTranscription":{"text":inp,"finished":True},"outputTranscription":{"text":out,"finished":True},
                             "content":{"parts":[{"inlineData":{"mimeType":"audio/pcm;rate=24000","data":pcm}}]},"turnComplete":True}))
                 ws.on_message(receive)
@@ -91,12 +91,18 @@ def run():
             expect(host.locator("#qr")).to_be_visible()
             guest.goto(invite)
             expect(guest.locator("#hostPanel")).to_be_hidden()
+            expect(guest.get_by_role("heading", name="Talk to us")).to_be_visible()
+            expect(guest.locator("#guestMicLabel")).to_have_text("Tap to start")
+            expect(guest.locator("body")).to_have_attribute("data-phase","idle")
             expect(guest.locator("#enable")).to_be_enabled()
             guest.click("#enable")
             expect(host.locator("#start")).to_be_enabled(timeout=15000)
             host.click("#start")
             expect(host.locator("#status")).to_contain_text("Translating",timeout=25000)
             expect(guest.locator("#status")).to_contain_text("Translating")
+            expect(guest.locator("body")).to_have_attribute("data-phase","listening")
+            assert guest.locator(".mic-rings").evaluate("(el) => getComputedStyle(el).animationName") == "guest-pulse"
+            assert guest.locator(".wave-front").evaluate("(el) => getComputedStyle(el).animationName") == "guest-wave"
             print("PASS: room, QR, guest consent, host-controlled start")
             host.evaluate("testTalk(true)")
             expect(guest.locator(".translated")).to_have_text("Hello",timeout=12000)
@@ -106,21 +112,27 @@ def run():
             print("PASS: Host microphone -> mocked Gemini -> Guest playback + synced caption")
             host.wait_for_timeout(1600)
             guest.evaluate("testTalk(true)")
-            expect(host.locator(".translated")).to_have_text(["Hello","Xin chào"],timeout=12000)
+            expect(host.locator(".translated")).to_have_text(["Hello","Màn hình của tôi có sọc xanh."],timeout=12000)
             guest.evaluate("testTalk(false)")
             host.wait_for_function("audioPackets > 0")
-            expect(guest.locator(".translated")).to_have_text(["Hello","Xin chào"])
+            expect(guest.locator(".translated")).to_have_text(["Hello","My screen has a green line."])
+            expect(guest.locator("#captions")).not_to_contain_text("Xin chào")
+            expect(guest.locator("#captions")).not_to_contain_text("Màn hình của tôi có sọc xanh.")
             assert set(calls)=={("vi","en"),("en","vi")},calls
             print("PASS: Guest microphone -> mocked Gemini -> Host playback + synced caption")
             guest.reload()
             expect(host.locator("#status")).to_contain_text("Guest must enable",timeout=10000)
-            expect(guest.locator(".translated")).to_have_text(["Hello","Xin chào"])
+            expect(guest.locator(".translated")).to_have_text(["Hello","My screen has a green line."])
+            expect(guest.locator("#captions")).not_to_contain_text("Xin chào")
+            expect(guest.locator("#captions")).not_to_contain_text("Màn hình của tôi có sọc xanh.")
             guest.click("#enable")
             expect(host.locator("#start")).to_be_enabled(timeout=15000)
             host.click("#start")
             expect(host.locator("#status")).to_contain_text("Translating",timeout=25000)
             host.click("#stop")
             expect(guest.locator("#status")).to_contain_text("ready")
+            expect(guest.locator("body")).to_have_attribute("data-phase","waiting")
+            assert guest.locator(".mic-rings").evaluate("(el) => getComputedStyle(el).animationName") == "none"
             expect(host.locator("#start")).to_be_enabled()
             host.click("#close")
             expect(guest.locator("#notice")).to_contain_text("Room closed")
@@ -138,13 +150,13 @@ def run():
             host.click("#start")
             expect(host.locator("#status")).to_contain_text("guest speaks first",timeout=25000)
             guest.evaluate("testTalk(true)")
-            expect(host.locator(".translated")).to_have_text("Xin chào",timeout=12000)
+            expect(host.locator(".translated")).to_have_text("Màn hình của tôi có sọc xanh.",timeout=12000)
             guest.evaluate("testTalk(false)")
             expect(host.locator("#status")).to_contain_text("Translating",timeout=10000)
             expect(guest.locator("#languages")).to_contain_text("English")
             host.wait_for_timeout(1600)
             host.evaluate("testTalk(true)")
-            expect(guest.locator(".translated")).to_have_text(["Xin chào","Hello"],timeout=12000)
+            expect(guest.locator(".translated")).to_have_text(["My screen has a green line.","Hello"],timeout=12000)
             host.evaluate("testTalk(false)")
             host.click("#stop")
             host.click("#close")
@@ -167,7 +179,7 @@ def run():
             host.evaluate("testTalk(false)")
             host.wait_for_timeout(1600)
             guest.evaluate("testTalk(true)")
-            expect(host.locator(".translated")).to_have_text(["Hello","Xin chào"],timeout=12000)
+            expect(host.locator(".translated")).to_have_text(["Hello","Màn hình của tôi có sọc xanh."],timeout=12000)
             guest.evaluate("testTalk(false)")
             assert set(modes)=={("vi","en"),("en","vi")},modes
             # Host refresh retains the invitation, but pauses the session safely.

@@ -83,6 +83,16 @@ const voiceModeSelect = document.getElementById("voiceModeSelect");
 const voiceSelect = document.getElementById("voiceSelect");
 const translationStyleSelect = document.getElementById("translationStyleSelect");
 const guestActions = document.getElementById("guestActions");
+const micStatusPill = document.getElementById("micStatusPill");
+const activeMicNameEl = document.getElementById("activeMicName");
+const mainMicMeterFill = document.getElementById("mainMicMeterFill");
+const sessionStateBadge = document.getElementById("sessionStateBadge");
+const sessionStateText = document.getElementById("sessionStateText");
+const modalMicMeter = document.getElementById("modalMicMeter");
+const modalMicMeterFill = document.getElementById("modalMicMeterFill");
+const modalMicStatus = document.getElementById("modalMicStatus");
+const testSpeakerBtn = document.getElementById("testSpeakerBtn");
+const speakerStatusNote = document.getElementById("speakerStatusNote");
 const guestLangLockBtn = document.getElementById("guestLangLockBtn");
 const newGuestBtn = document.getElementById("newGuestBtn");
 let autoDetectCode = "auto";
@@ -486,18 +496,27 @@ function cleanCJKSpaces(text) {
 
 function updateConnectionStatus(status) {
   wsConnectionStatus = status;
+  const pill = document.getElementById("connectionStatusPill");
   if (status === "connected") {
-    statusIndicator.classList.remove("disconnected");
-    statusIndicator.classList.remove("connecting");
-    statusText.textContent = "Connected";
+    statusIndicator.classList.remove("disconnected", "connecting");
+    if (pill) pill.classList.remove("is-disconnected", "is-connecting");
+    statusText.textContent = "Sẵn sàng";
   } else if (status === "connecting") {
     statusIndicator.classList.remove("disconnected");
     statusIndicator.classList.add("connecting");
-    statusText.textContent = "Connecting...";
+    if (pill) {
+      pill.classList.remove("is-disconnected");
+      pill.classList.add("is-connecting");
+    }
+    statusText.textContent = "Đang kết nối…";
   } else {
     statusIndicator.classList.add("disconnected");
     statusIndicator.classList.remove("connecting");
-    statusText.textContent = "Disconnected";
+    if (pill) {
+      pill.classList.add("is-disconnected");
+      pill.classList.remove("is-connecting");
+    }
+    statusText.textContent = "Mất kết nối";
   }
   refreshSessionStatus();
 }
@@ -1144,28 +1163,56 @@ function setOutputMuted(muted) {
  * near-identical buttons side by side, "Mute" does not say mute what. Icon and
  * colour carry the state; aria-pressed and the tooltip carry the action.
  */
+const startAudioLabel = document.getElementById("startAudioLabel");
+const modeCardContinuous = document.getElementById("modeCardContinuous");
+const modeCardPtt = document.getElementById("modeCardPtt");
+const settingsSimulMirror = document.getElementById("settingsSimulMirror");
+const settingsAutoSpeakMirror = document.getElementById("settingsAutoSpeakMirror");
+
+function setStartOrbLabel(text) {
+  if (startAudioLabel) startAudioLabel.textContent = text;
+  startAudioButton.setAttribute("aria-label", text);
+}
+
+function syncSettingsMirrors() {
+  if (modeCardContinuous) {
+    modeCardContinuous.classList.toggle("active", !pttMode);
+    modeCardContinuous.setAttribute("aria-pressed", String(!pttMode));
+  }
+  if (modeCardPtt) {
+    modeCardPtt.classList.toggle("active", pttMode);
+    modeCardPtt.setAttribute("aria-pressed", String(pttMode));
+  }
+  if (settingsSimulMirror) settingsSimulMirror.checked = simulMode;
+  if (settingsAutoSpeakMirror) settingsAutoSpeakMirror.checked = !outputMuted;
+}
+
 function updateAudioControls() {
-  outputMuteButton.textContent = outputMuted ? "Sound off" : "Sound on";
+  outputMuteButton.textContent = outputMuted ? "Loa phát: Tắt" : "Loa phát: Bật";
   outputMuteButton.classList.toggle("muted", outputMuted);
   outputMuteButton.setAttribute("aria-pressed", String(outputMuted));
   outputMuteButton.title = outputMuted
-    ? "Play the translated speech out loud again"
-    : "Mute the translated speech";
+    ? "Bật lại loa phát bản dịch"
+    : "Tắt tiếng loa phát bản dịch";
+
+  syncSettingsMirrors();
 
   if (pttMode) return; // push-to-talk owns the Start button's label and colour
+  startAudioButton.classList.remove("ptt-mode", "ptt-active");
   if (!micRunning) {
-    startAudioButton.textContent = "Start";
-    startAudioButton.classList.remove("muted");
+    setStartOrbLabel("Bắt đầu dịch (liên tục)");
+    startAudioButton.classList.remove("muted", "is-live");
     startAudioButton.removeAttribute("aria-pressed");
     startAudioButton.removeAttribute("title");
     return;
   }
-  startAudioButton.textContent = micMuted ? "Mic off" : "Mic on";
+  setStartOrbLabel(micMuted ? "Mic đang tắt — nhấn để bật" : "Đang dịch — nhấn để tắt mic");
   startAudioButton.classList.toggle("muted", micMuted);
+  startAudioButton.classList.toggle("is-live", !micMuted);
   startAudioButton.setAttribute("aria-pressed", String(micMuted));
   startAudioButton.title = micMuted
-    ? "Send your voice to the translator again"
-    : "Stop sending your voice to the translator";
+    ? "Bật lại micro"
+    : "Tạm tắt micro";
 }
 
 // Always-on mode: click Start, then the same button mutes/unmutes the mic.
@@ -1208,12 +1255,12 @@ pttToggle.addEventListener("change", () => {
     micRunning = false;
     micMuted = false;
     is_audio = false;
-    startAudioButton.classList.remove("muted");
+    startAudioButton.classList.remove("muted", "is-live");
     startAudioButton.removeAttribute("aria-pressed");
     startAudioButton.removeAttribute("title");
     startAudioButton.classList.add("ptt-mode");
     startAudioButton.disabled = !audioInitialized;
-    startAudioButton.textContent = "Hold to Talk";
+    setStartOrbLabel("Giữ để nói (hoặc Space)");
     if (!audioInitialized) {
       initAudioIfNeeded();
     }
@@ -1265,7 +1312,7 @@ function pttDown(e) {
   }
   is_audio = true;
   startAudioButton.classList.add("ptt-active");
-  startAudioButton.textContent = "Talking...";
+  setStartOrbLabel("Đang nói…");
   refreshSessionStatus();
 }
 
@@ -1274,7 +1321,7 @@ let pttTailTimeout = null;
 function pttUp() {
   if (!pttMode) return;
   startAudioButton.classList.remove("ptt-active");
-  startAudioButton.textContent = "Hold to Talk";
+  setStartOrbLabel("Giữ để nói (hoặc Space)");
   if (pttTailTimeout) clearTimeout(pttTailTimeout);
   // With manual VAD the server waits for explicit activityEnd; keep 550ms tail
   // so final words spoken right as the key is released are never clipped.
@@ -1433,18 +1480,43 @@ function parseGlossaryCsv(text) {
   return pairs;
 }
 
-function renderGlossary(pairs) {
+const glossarySearch = document.getElementById("glossarySearch");
+const glossaryAddForm = document.getElementById("glossaryAddForm");
+const newTermSource = document.getElementById("newTermSource");
+const newTermTarget = document.getElementById("newTermTarget");
+const newTermDisplay = document.getElementById("newTermDisplay");
+const toggleAddTermBtn = document.getElementById("toggleAddTermBtn");
+const cancelAddTermBtn = document.getElementById("cancelAddTermBtn");
+const exportGlossaryCsvBtn = document.getElementById("exportGlossaryCsv");
+let editingGlossaryIndex = -1;
+
+function renderGlossary(pairs, filterText = "") {
+  const query = (filterText || (glossarySearch && glossarySearch.value) || "").trim().toLowerCase();
   glossaryCount.textContent = pairs.length;
-  if (!pairs.length) {
-    glossaryList.innerHTML = '<div class="glossary-empty">No glossary entries.</div>';
+  const indexed = pairs
+    .map((entry, idx) => ({ entry, idx }))
+    .filter(({ entry }) => {
+      if (!query) return true;
+      return (
+        entry.source.toLowerCase().includes(query) ||
+        entry.target.toLowerCase().includes(query) ||
+        (entry.transcription || "").toLowerCase().includes(query)
+      );
+    });
+
+  if (!indexed.length) {
+    glossaryList.innerHTML = query
+      ? '<div class="glossary-empty">Không tìm thấy thuật ngữ phù hợp.</div>'
+      : '<div class="glossary-empty">Chưa có thuật ngữ nào. Nhấn "+ Thêm thuật ngữ" hoặc "Nhập CSV".</div>';
     return;
   }
+
   const table = document.createElement("table");
   table.className = "glossary-table";
 
   const thead = document.createElement("thead");
   const headRow = document.createElement("tr");
-  for (const label of ["Source", "Pronunciation", "Transcript"]) {
+  for (const label of ["Thuật ngữ gốc (Source)", "Phiên âm / Dịch đọc", "Bản dịch hiển thị", ""]) {
     const th = document.createElement("th");
     th.textContent = label;
     headRow.appendChild(th);
@@ -1453,19 +1525,119 @@ function renderGlossary(pairs) {
   table.appendChild(thead);
 
   const tbody = document.createElement("tbody");
-  for (const { source, target, transcription } of pairs) {
+  for (const { entry, idx } of indexed) {
     const tr = document.createElement("tr");
-    for (const value of [source, target, transcription || target]) {
+    for (const value of [entry.source, entry.target, entry.transcription || entry.target]) {
       const td = document.createElement("td");
       td.textContent = value;
       tr.appendChild(td);
     }
+
+    const actionTd = document.createElement("td");
+    actionTd.style.textAlign = "right";
+    const actions = document.createElement("div");
+    actions.className = "glossary-row-actions";
+
+    const editBtn = document.createElement("button");
+    editBtn.type = "button";
+    editBtn.className = "row-icon-btn";
+    editBtn.title = "Sửa thuật ngữ";
+    editBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>';
+    editBtn.addEventListener("click", () => {
+      editingGlossaryIndex = idx;
+      if (newTermSource) newTermSource.value = entry.source;
+      if (newTermTarget) newTermTarget.value = entry.target;
+      if (newTermDisplay) newTermDisplay.value = entry.transcription !== entry.target ? entry.transcription : "";
+      if (glossaryAddForm) glossaryAddForm.classList.remove("hidden");
+      if (newTermSource) newTermSource.focus();
+    });
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "row-icon-btn danger";
+    delBtn.title = "Xóa thuật ngữ";
+    delBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>';
+    delBtn.addEventListener("click", () => {
+      const next = getGlossary().filter((_, i) => i !== idx);
+      setGlossary(next);
+      renderGlossary(next);
+      setGlossaryStatus("Đã xóa thuật ngữ. Áp dụng ở phiên tiếp theo.", "ok");
+    });
+
+    actions.appendChild(editBtn);
+    actions.appendChild(delBtn);
+    actionTd.appendChild(actions);
+    tr.appendChild(actionTd);
     tbody.appendChild(tr);
   }
   table.appendChild(tbody);
 
   glossaryList.innerHTML = "";
   glossaryList.appendChild(table);
+}
+
+if (glossarySearch) {
+  glossarySearch.addEventListener("input", () => renderGlossary(getGlossary(), glossarySearch.value));
+}
+
+if (toggleAddTermBtn && glossaryAddForm) {
+  toggleAddTermBtn.addEventListener("click", () => {
+    editingGlossaryIndex = -1;
+    glossaryAddForm.reset();
+    glossaryAddForm.classList.toggle("hidden");
+    if (!glossaryAddForm.classList.contains("hidden") && newTermSource) {
+      newTermSource.focus();
+    }
+  });
+}
+
+if (cancelAddTermBtn && glossaryAddForm) {
+  cancelAddTermBtn.addEventListener("click", () => {
+    editingGlossaryIndex = -1;
+    glossaryAddForm.reset();
+    glossaryAddForm.classList.add("hidden");
+  });
+}
+
+if (glossaryAddForm) {
+  glossaryAddForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const src = (newTermSource && newTermSource.value.trim()) || "";
+    const tgt = (newTermTarget && newTermTarget.value.trim()) || "";
+    const disp = (newTermDisplay && newTermDisplay.value.trim()) || tgt;
+    if (!src || !tgt) return;
+    const list = [...getGlossary()];
+    if (editingGlossaryIndex >= 0 && editingGlossaryIndex < list.length) {
+      list[editingGlossaryIndex] = { source: src, target: tgt, transcription: disp };
+      setGlossaryStatus("Đã cập nhật thuật ngữ. Áp dụng ở phiên tiếp theo.", "ok");
+    } else {
+      list.unshift({ source: src, target: tgt, transcription: disp });
+      setGlossaryStatus("Đã thêm thuật ngữ. Áp dụng ở phiên tiếp theo.", "ok");
+    }
+    editingGlossaryIndex = -1;
+    setGlossary(list);
+    renderGlossary(list);
+    glossaryAddForm.reset();
+    glossaryAddForm.classList.add("hidden");
+  });
+}
+
+if (exportGlossaryCsvBtn) {
+  exportGlossaryCsvBtn.addEventListener("click", () => {
+    const rows = getGlossary().map((p) =>
+      p.transcription && p.transcription !== p.target
+        ? `${p.source},${p.target},${p.transcription}`
+        : `${p.source},${p.target}`
+    );
+    const blob = new Blob(["\uFEFF" + rows.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "live-translator-glossary.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+    setGlossaryStatus(`Đã xuất ${rows.length} thuật ngữ ra CSV.`, "ok");
+  });
 }
 
 function setGlossaryStatus(text, kind) {
@@ -1508,18 +1680,14 @@ glossaryOverlay.addEventListener("click", (e) => {
   if (e.target === glossaryOverlay) glossaryOverlay.classList.add("hidden");
 });
 
-document.getElementById("uploadGlossary").addEventListener("click", async () => {
-  const file = glossaryFile.files[0];
-  if (!file) {
-    setGlossaryStatus("Pick a .csv file first.", "error");
-    return;
-  }
+async function importGlossaryFile(file) {
+  if (!file) return;
   if (!file.name.toLowerCase().endsWith(".csv")) {
-    setGlossaryStatus("File must have a .csv extension.", "error");
+    setGlossaryStatus("Tệp phải có đuôi .csv.", "error");
     return;
   }
   if (file.size > MAX_GLOSSARY_BYTES) {
-    setGlossaryStatus(`File exceeds ${MAX_GLOSSARY_BYTES} bytes.`, "error");
+    setGlossaryStatus(`Tệp vượt quá ${MAX_GLOSSARY_BYTES} bytes.`, "error");
     return;
   }
   try {
@@ -1528,14 +1696,23 @@ document.getElementById("uploadGlossary").addEventListener("click", async () => 
     setGlossary(pairs);
     renderGlossary(pairs);
     setGlossaryStatus(
-      `Replaced with ${pairs.length} entries. Applies on next session.`,
+      `Đã nhập ${pairs.length} thuật ngữ. Áp dụng ở phiên tiếp theo.`,
       "ok"
     );
     glossaryFile.value = "";
   } catch (err) {
-    setGlossaryStatus("Load failed: " + err.message, "error");
+    setGlossaryStatus("Lỗi nhập CSV: " + err.message, "error");
   }
-});
+}
+
+if (glossaryFile) {
+  glossaryFile.addEventListener("change", () => importGlossaryFile(glossaryFile.files[0]));
+}
+
+const uploadGlossaryBtn = document.getElementById("uploadGlossary");
+if (uploadGlossaryBtn) {
+  uploadGlossaryBtn.addEventListener("click", () => importGlossaryFile(glossaryFile.files[0]));
+}
 
 document.getElementById("resetGlossary").addEventListener("click", async () => {
   try {
@@ -1829,6 +2006,54 @@ document.getElementById("applyAudio").addEventListener("click", () => {
 });
 
 document.getElementById("closeAudio").addEventListener("click", closeAudioModal);
+const cancelAudioBtn = document.getElementById("cancelAudio");
+if (cancelAudioBtn) cancelAudioBtn.addEventListener("click", closeAudioModal);
+
+// Settings sidebar tabs (Audio / General / Models)
+document.querySelectorAll("[data-settings-tab]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const tab = btn.dataset.settingsTab;
+    document.querySelectorAll("[data-settings-tab]").forEach((b) =>
+      b.classList.toggle("active", b === btn)
+    );
+    document.querySelectorAll("[data-settings-pane]").forEach((p) =>
+      p.classList.toggle("active", p.dataset.settingsPane === tab)
+    );
+  });
+});
+
+if (modeCardContinuous) {
+  modeCardContinuous.addEventListener("click", () => {
+    if (pttMode && !pttToggle.disabled) {
+      pttToggle.checked = false;
+      pttToggle.dispatchEvent(new Event("change"));
+    }
+    syncSettingsMirrors();
+  });
+}
+
+if (modeCardPtt) {
+  modeCardPtt.addEventListener("click", () => {
+    if (!pttMode && !pttToggle.disabled) {
+      pttToggle.checked = true;
+      pttToggle.dispatchEvent(new Event("change"));
+    }
+    syncSettingsMirrors();
+  });
+}
+
+if (settingsSimulMirror) {
+  settingsSimulMirror.addEventListener("change", () => {
+    simulToggle.checked = settingsSimulMirror.checked;
+    simulToggle.dispatchEvent(new Event("change"));
+  });
+}
+
+if (settingsAutoSpeakMirror) {
+  settingsAutoSpeakMirror.addEventListener("change", () => {
+    setOutputMuted(!settingsAutoSpeakMirror.checked);
+  });
+}
 
 audioOverlay.addEventListener("click", (e) => {
   if (e.target === audioOverlay) closeAudioModal();
@@ -2057,17 +2282,6 @@ document.getElementById("openOverlay").addEventListener("click", () => {
 /**
  * Microphone & speaker diagnostics + clear session status strip
  */
-const micStatusPill = document.getElementById("micStatusPill");
-const activeMicNameEl = document.getElementById("activeMicName");
-const mainMicMeterFill = document.getElementById("mainMicMeterFill");
-const sessionStateBadge = document.getElementById("sessionStateBadge");
-const sessionStateText = document.getElementById("sessionStateText");
-const modalMicMeter = document.getElementById("modalMicMeter");
-const modalMicMeterFill = document.getElementById("modalMicMeterFill");
-const modalMicStatus = document.getElementById("modalMicStatus");
-const testSpeakerBtn = document.getElementById("testSpeakerBtn");
-const speakerStatusNote = document.getElementById("speakerStatusNote");
-
 let speakerFeedbackTimer = null;
 let lastModalMicHint = "";
 

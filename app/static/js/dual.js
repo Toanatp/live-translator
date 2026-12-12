@@ -30,7 +30,44 @@ $("role").textContent = isHost ? "Host · Staff" : "Guest";
 $("hostPanel").hidden = $("hostActions").hidden = !isHost;
 $("guestActions").hidden = isHost;
 $("single").hidden = !isHost;
-if (!isHost) document.title = "Live Translator · Guest";
+let guestSpeakingUntil = 0, guestPlayingUntil = 0, guestAnimationTimer = null, lastGuestMeter = 0;
+if (!isHost) {
+  document.title = "Live Translator · Guest";
+  document.body.classList.add("guest-view");
+  $("role").hidden = true;
+  $("guestHero").hidden = false;
+  $("guestWaves").hidden = false;
+  document.querySelector(".guest-brand-mark").hidden = false;
+  document.querySelector(".guest-brand-subtitle").hidden = false;
+  document.querySelector("header").append($("languages"));
+}
+function guestLanguageName(code) {
+  if (!code || code === "auto") return "Auto-detect";
+  return api?.languages?.[code] || api?.simulLanguages?.[code] || code;
+}
+function guestPhase() {
+  if (isHost) return;
+  let phase = "idle";
+  if (starting) phase = "connecting";
+  else if (isActive() && audio) phase = now() < guestPlayingUntil ? "playing" : now() < guestSpeakingUntil ? "speaking" : "listening";
+  else if (audio && state.hostConnected) phase = "waiting";
+  document.body.dataset.phase = phase;
+  $("guestMicLabel").textContent = ({idle:"Tap to start",connecting:"Connecting…",waiting:"Ready",listening:"Listening…",speaking:"Listening…",playing:"Translating…"})[phase];
+  if (phase === "playing" || phase === "speaking") {
+    clearTimeout(guestAnimationTimer);
+    guestAnimationTimer = setTimeout(guestPhase, Math.max(40, (phase === "playing" ? guestPlayingUntil : guestSpeakingUntil) - now() + 20));
+  } else { clearTimeout(guestAnimationTimer); guestAnimationTimer = null; }
+}
+function guestInput(buf) {
+  if (!isActive()) return;
+  const t = now();
+  if (t - lastGuestMeter >= 100) {
+    lastGuestMeter = t;
+    if (rms(buf) > .012) guestSpeakingUntil = t + 380;
+    guestPhase();
+  }
+  send(buf);
+}
 
 function setOptions(el, entries, selected) {
   el.replaceChildren(...entries.map(([code, name]) => new Option(name, code)));
@@ -60,7 +97,8 @@ function publishSettings() {
 }
 function paint() {
   const s = state.settings || {};
-  $("languages").textContent = s.staff ? (api?.languages?.[s.staff] || s.staff) + " ↔ " + (api?.languages?.[s.detected || s.guest] || (s.guest === "auto" ? "Auto-detect" : s.guest)) : "";
+  const staffLang = guestLanguageName(s.staff), guestLang = guestLanguageName(s.detected || s.guest);
+  $("languages").textContent = s.staff ? (isHost ? staffLang + " ↔ " + guestLang : guestLang + " ↔ " + staffLang) : (isHost ? "" : "Live translation");
   let status = !credentials ? (isHost ? "Create a room to begin" : "Invalid invitation") :
     socket?.readyState !== OPEN ? "Connecting / reconnecting…" :
     !state.hostConnected ? "Waiting for staff" :
@@ -77,9 +115,33 @@ function paint() {
   } else {
     $("enable").disabled = !!audio || starting || !state.hostConnected;
     $("disable").disabled = !audio && !starting;
+    $("status").textContent = !credentials || !state.hostConnected ? status : starting ? "Preparing your microphone and speaker…" : !audio ? "Tap the microphone to get ready" : state.active ? "Translating · take turns speaking" : "Connected · ready — waiting for staff";
+    guestPhase();
   }
 }
 function render(item) {
+  if (!isHost) {
+    // The guest sees their own original words and the staff's translated words,
+    // never the staff's source-language transcript or the guest-to-staff translation.
+    const visible = item.role === "guest" ? item.input : item.output;
+    if (!visible) return;
+    let bubble = captionItems.get(item.id);
+    if (!bubble) {
+      bubble = document.createElement("article");
+      bubble.className = "entry " + item.role;
+      bubble.innerHTML = '<span class="avatar" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="7" r="3.5"/><path d="M4 21v-2a8 8 0 0 1 16 0v2Z"/></svg></span><small></small><p class="translated"></p>';
+      const label = bubble.querySelector("small");
+      label.append(document.createTextNode(item.role === "guest" ? "You " : "Staff "), document.createElement("span"));
+      const code = state.settings?.detected || state.settings?.guest;
+      label.lastChild.textContent = code && code !== "auto" ? "(" + guestLanguageName(code) + ")" : "";
+      captionItems.set(item.id, bubble); $("captions").append(bubble);
+      if (captionItems.size > 50) { const key=captionItems.keys().next().value;captionItems.get(key).remove();captionItems.delete(key); }
+    }
+    bubble.querySelector("p").textContent = visible;
+    const panel = $("captions");
+    panel.scrollTop = panel.scrollHeight;
+    return;
+  }
   let el = captionItems.get(item.id);
   if (!el) {
     el = document.createElement("article"); el.className = "entry " + item.role;
@@ -105,6 +167,12 @@ function syncState(next) {
     if (!state.active) flush();
     if (audio) for (const track of audio.stream.getTracks()) track.enabled = !!state.active;
     for (const item of state.captions || []) render(item);
+    if (state.settings?.detected) {
+      for (const bubble of captionItems.values()) {
+        const lang = bubble.querySelector("small span");
+        if (lang && !lang.textContent) lang.textContent = "(" + guestLanguageName(state.settings.detected) + ")";
+      }
+    }
   }
   paint();
 }
@@ -221,22 +289,32 @@ function releaseAudio() {
     old.recCtx.close().catch(()=>{}); old.playCtx.close().catch(()=>{});
   }
 }
-function flush() { audio?.playNode.port.postMessage({command:"endOfAudio"}); playoutUntil = 0; }
-function play(buffer) { if (audio) audio.playNode.port.postMessage(buffer); }
+function flush() {
+  audio?.playNode.port.postMessage({command:"endOfAudio"}); playoutUntil = 0;
+  if (!isHost) { guestPlayingUntil = guestSpeakingUntil = 0; guestPhase(); }
+}
+function play(buffer) {
+  if (!audio) return;
+  audio.playNode.port.postMessage(buffer);
+  if (!isHost && isActive()) {
+    guestPlayingUntil = Math.max(now(),guestPlayingUntil) + buffer.byteLength / 48;
+    guestPhase();
+  }
+}
 function resume() { for (const ctx of [audio?.recCtx,audio?.playCtx]) if (ctx?.state === "suspended") ctx.resume().catch(()=>{}); }
 document.addEventListener("pointerdown", resume); document.addEventListener("visibilitychange",()=>{if (!document.hidden) resume();});
 async function enableGuest() {
   if (starting || audio) return;
   starting = true; const attempt = ++generation; paint(); tell("");
   try {
-    await initAudio(buf=>{if (isActive()) send(buf);},attempt);
+    await initAudio(guestInput,attempt);
     if (generation !== attempt) return;
     send({type:"ready",value:true});
   } catch(e) { if (generation === attempt) tell(e.message); }
   finally { if (generation === attempt) { starting = false; paint(); } }
 }
 function disableGuest() {
-  generation++; starting = false; send({type:"ready",value:false}); releaseAudio(); paint();
+  generation++; starting = false; send({type:"ready",value:false}); releaseAudio(); guestSpeakingUntil = guestPlayingUntil = 0; paint();
 }
 function setupPayload() {
   return {glossary:readLocal("live-translator.glossary.v2",api?.defaultGlossary || []),model:localSettings.model,voice:localSettings.voice,
