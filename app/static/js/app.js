@@ -6,6 +6,10 @@
  * WebSocket handling
  */
 
+import { startAudioPlayerWorklet, playSpeakerTestChime } from "./audio-player.js";
+import { startAudioRecorderWorklet, getMicStream } from "./audio-recorder.js";
+import { MicLevelMonitor, describeSessionState } from "./audio-diagnostics.js";
+
 const userId = "demo-user";
 let sessionId = "demo-session-" + Math.random().toString(36).substring(7);
 let websocket = null;
@@ -23,6 +27,28 @@ let micMuted = false;
 // whenever the audio is going somewhere else — a PA, another laptop, or the
 // person next to you reading the captions instead.
 let outputMuted = false;
+
+let wsConnectionStatus = "connecting";
+let startingAudio = false;
+let lastAudioError = "";
+let hardwareMicMuted = false;
+let activeMicStreamLabel = "";
+let previewMicError = "";
+let simulSkippedTarget = false;
+let simulSkippedTimer = null;
+let sawInputInTurn = false;
+let playoutEndMs = 0;
+let playoutDoneTimer = null;
+let audioPlayerNode = null;
+let audioPlayerContext = null;
+let audioPlayerGain = null;
+let audioRecorderNode = null;
+let audioRecorderContext = null;
+let micStream = null;
+// Devices the running pipeline actually settled on, so a device-list change can
+// tell whether a better-ranked one has appeared. "" means the system default.
+let activeInputDeviceId = "";
+let activeOutputDeviceId = "";
 
 const SIMUL_KEY = "live-translator.simul";
 let simulMode = localStorage.getItem(SIMUL_KEY) === "true";
@@ -285,6 +311,7 @@ async function loadLanguages() {
   if (sourceLangSelect.value !== connectedSource || targetLangSelect.value !== connectedTarget) {
     reconnectWithNewLanguage();
   }
+  refreshSessionStatus();
 }
 loadLanguages();
 
@@ -340,6 +367,18 @@ function finalizeTurn() {
   currentOutputRawText = "";
   inputTranscriptionFinished = false;
   hasOutputTranscriptionInTurn = false;
+  sawInputInTurn = false;
+}
+
+function flashSimulTargetSkipped() {
+  simulSkippedTarget = true;
+  if (simulSkippedTimer) clearTimeout(simulSkippedTimer);
+  refreshSessionStatus();
+  simulSkippedTimer = setTimeout(() => {
+    simulSkippedTarget = false;
+    simulSkippedTimer = null;
+    refreshSessionStatus();
+  }, 4500);
 }
 
 function resetSimulIdleTimer() {
@@ -347,7 +386,9 @@ function resetSimulIdleTimer() {
   if (simulIdleTimer) clearTimeout(simulIdleTimer);
   simulIdleTimer = setTimeout(() => {
     simulIdleTimer = null;
+    const skipped = sawInputInTurn && !hasOutputTranscriptionInTurn;
     finalizeTurn();
+    if (skipped) flashSimulTargetSkipped();
   }, SIMUL_IDLE_MS);
 }
 
@@ -367,6 +408,7 @@ function cleanCJKSpaces(text) {
 }
 
 function updateConnectionStatus(status) {
+  wsConnectionStatus = status;
   if (status === "connected") {
     statusIndicator.classList.remove("disconnected");
     statusIndicator.classList.remove("connecting");
@@ -380,6 +422,7 @@ function updateConnectionStatus(status) {
     statusIndicator.classList.remove("connecting");
     statusText.textContent = "Disconnected";
   }
+  refreshSessionStatus();
 }
 
 function createMessageBubble(text, isUser, isPartial = false) {
@@ -472,6 +515,7 @@ function connectWebsocket() {
       const isFinished = serverMsg.inputTranscription.finished;
 
       if (transcriptionText && !inputTranscriptionFinished) {
+        sawInputInTurn = true;
         if (currentInputTranscriptionId == null) {
           currentInputTranscriptionId = Math.random().toString(36).substring(7);
           currentInputRawText = transcriptionText;
@@ -504,6 +548,11 @@ function connectWebsocket() {
       const transcriptionText = serverMsg.outputTranscription.text;
       const isFinished = serverMsg.outputTranscription.finished;
       hasOutputTranscriptionInTurn = true;
+      if (simulSkippedTarget) {
+        simulSkippedTarget = false;
+        if (simulSkippedTimer) { clearTimeout(simulSkippedTimer); simulSkippedTimer = null; }
+        refreshSessionStatus();
+      }
 
       if (transcriptionText) {
         if (currentOutputTranscriptionId == null) {
@@ -552,7 +601,9 @@ function connectWebsocket() {
           // pour out on unmute. Unmuting resumes with whatever is being said
           // then, which is what a mute is expected to do.
           if (mimeType && mimeType.startsWith("audio/pcm") && audioPlayerNode && !outputMuted) {
-            audioPlayerNode.port.postMessage(base64ToArray(data));
+            const pcmBuffer = base64ToArray(data);
+            audioPlayerNode.port.postMessage(pcmBuffer);
+            noteOutputAudioChunk(pcmBuffer.byteLength);
           }
         }
 
@@ -621,20 +672,6 @@ function base64ToArray(base64) {
  * Audio handling
  */
 
-let audioPlayerNode;
-let audioPlayerContext;
-let audioPlayerGain;
-let audioRecorderNode;
-let audioRecorderContext;
-let micStream;
-// Devices the running pipeline actually settled on, so a device-list change can
-// tell whether a better-ranked one has appeared. "" means the system default.
-let activeInputDeviceId = "";
-let activeOutputDeviceId = "";
-
-import { startAudioPlayerWorklet } from "./audio-player.js";
-import { startAudioRecorderWorklet } from "./audio-recorder.js";
-
 // Hard ceiling on how long the "Starting audio" overlay may stay up. Mic
 // startup can hang rather than reject (a suspended AudioContext in an occluded
 // window, a wedged device), and a stuck overlay blocks the whole UI — so it
@@ -642,11 +679,30 @@ import { startAudioRecorderWorklet } from "./audio-recorder.js";
 const AUDIO_START_WATCHDOG_MS = 15000;
 const AUDIO_WARMUP_MS = 3000;
 
+function noteOutputAudioChunk(byteLength) {
+  const durationMs = (byteLength / 2 / 24000) * 1000;
+  const now = performance.now();
+  const wasPlaying = now < playoutEndMs;
+  playoutEndMs = Math.max(now, playoutEndMs) + durationMs;
+  if (!wasPlaying) refreshSessionStatus();
+  if (playoutDoneTimer) clearTimeout(playoutDoneTimer);
+  playoutDoneTimer = setTimeout(() => {
+    playoutDoneTimer = null;
+    refreshSessionStatus();
+  }, Math.max(40, playoutEndMs - now + 40));
+}
+
 function startAudio() {
+  // Release any modal-only preview stream before opening the 16kHz recorder so
+  // exclusive Windows drivers are never contested.
+  if (!micStream) micMonitor.detach();
   const inputPrefs = getPriority(AUDIO_INPUT_KEY);
   const outputPrefs = getPriority(AUDIO_OUTPUT_KEY);
   const loadingOverlay = document.getElementById("loadingOverlay");
   loadingOverlay.classList.remove("hidden");
+  startingAudio = true;
+  lastAudioError = "";
+  refreshSessionStatus();
 
   let settled = false;
 
@@ -655,17 +711,21 @@ function startAudio() {
     settled = true;
     clearTimeout(watchdog);
     loadingOverlay.classList.add("hidden");
+    startingAudio = false;
     if (errMsg) {
       // Leave the app usable and let Start be clicked again.
       audioInitialized = false;
       is_audio = false;
       micRunning = false;
       micMuted = false;
+      lastAudioError = errMsg;
       updateAudioControls();
       startAudioButton.disabled = false;
       addSystemMessage(`Could not start audio: ${errMsg}`);
+      refreshSessionStatus();
       return;
     }
+    lastAudioError = "";
     const { src, tgt } = getLanguageNames();
     addSystemMessage(
       simulMode
@@ -682,6 +742,7 @@ function startAudio() {
     }
     updateAudioControls();
     startAudioButton.disabled = false;
+    refreshSessionStatus();
   }
 
   const watchdog = setTimeout(
@@ -694,6 +755,7 @@ function startAudio() {
     audioPlayerContext = ctx;
     activeOutputDeviceId = sinkId;
     audioPlayerGain = gain;
+    ctx.addEventListener("statechange", refreshSessionStatus);
     // A fresh gain node starts at 1, so a mute set before this resolved (or
     // carried over from the previous player) has to be re-applied.
     applyOutputGain();
@@ -708,6 +770,8 @@ function startAudio() {
     micStream = stream;
     activeInputDeviceId = inputDeviceIdOf(stream);
     healInputPriority(stream);
+    ctx.addEventListener("statechange", refreshSessionStatus);
+    attachActiveMicMonitor();
     clearTimeout(watchdog);
     setTimeout(() => finishAudioStart(null), AUDIO_WARMUP_MS);
   }).catch((err) => {
@@ -721,7 +785,9 @@ function startAudio() {
 // tab becomes visible again, so mic capture and playback keep working.
 function resumeAudioContexts() {
   for (const ctx of [audioRecorderContext, audioPlayerContext]) {
-    if (ctx && ctx.state === "suspended") ctx.resume().catch(() => {});
+    if (ctx && ctx.state === "suspended") {
+      ctx.resume().then(refreshSessionStatus).catch(() => {});
+    }
   }
 }
 ["touchend", "mousedown", "keydown"].forEach((ev) =>
@@ -821,6 +887,8 @@ function setOutputMuted(muted) {
   applyOutputGain();
   clearTimeout(outputFlushTimer);
   if (muted) {
+    playoutEndMs = 0;
+    if (playoutDoneTimer) { clearTimeout(playoutDoneTimer); playoutDoneTimer = null; }
     // Whatever is already queued is unwanted too, so drop it once the fade has
     // played. Arriving chunks are refused from here on, so the worklet's buffer
     // stays empty for as long as the mute lasts.
@@ -829,6 +897,8 @@ function setOutputMuted(muted) {
     }, OUTPUT_FLUSH_DELAY_MS);
   }
   updateAudioControls();
+  updateSpeakerNote();
+  refreshSessionStatus();
 }
 
 /**
@@ -879,6 +949,7 @@ startAudioButton.addEventListener("click", () => {
     is_audio = !micMuted;
     updateAudioControls();
     addSystemMessage(micMuted ? "Microphone muted" : "Microphone unmuted");
+    refreshSessionStatus();
     return;
   }
   startAudioButton.disabled = true;
@@ -918,15 +989,29 @@ pttToggle.addEventListener("change", () => {
       is_audio = false;
     }
     updateAudioControls();
+    refreshSessionStatus();
   } else {
     startAudioButton.classList.remove("ptt-mode");
     startAudioButton.classList.remove("ptt-active");
+    if (pttTailTimeout) { clearTimeout(pttTailTimeout); pttTailTimeout = null; }
+    micMonitor.detach();
+    if (micStream) {
+      micStream.getTracks().forEach((t) => t.stop());
+      micStream = null;
+    }
+    if (audioRecorderContext) {
+      audioRecorderContext.close().catch(() => {});
+      audioRecorderContext = null;
+      audioRecorderNode = null;
+    }
+    activeMicStreamLabel = "";
     is_audio = false;
     audioInitialized = false;
     micRunning = false;
     micMuted = false;
     updateAudioControls();
     reconnectWithNewLanguage();
+    refreshSessionStatus();
   }
 });
 
@@ -938,6 +1023,7 @@ function pttDown(e) {
   is_audio = true;
   startAudioButton.classList.add("ptt-active");
   startAudioButton.textContent = "Talking...";
+  refreshSessionStatus();
 }
 
 let pttTailTimeout = null;
@@ -950,6 +1036,7 @@ function pttUp() {
   pttTailTimeout = setTimeout(() => {
     is_audio = false;
     pttTailTimeout = null;
+    refreshSessionStatus();
   }, 1500);
 }
 
@@ -1412,12 +1499,17 @@ async function applyDevicePick(key, select, restart, noun) {
   }
 }
 
-audioInputSelect.addEventListener("change", () => {
-  applyDevicePick(AUDIO_INPUT_KEY, audioInputSelect, restartRecorder, "microphone");
+audioInputSelect.addEventListener("change", async () => {
+  await applyDevicePick(AUDIO_INPUT_KEY, audioInputSelect, restartRecorder, "microphone");
+  if (!audioRecorderContext) {
+    await startModalMicPreview();
+  }
+  updateActiveMicDisplay();
 });
 
-audioOutputSelect.addEventListener("change", () => {
-  applyDevicePick(AUDIO_OUTPUT_KEY, audioOutputSelect, restartPlayer, "speaker");
+audioOutputSelect.addEventListener("change", async () => {
+  await applyDevicePick(AUDIO_OUTPUT_KEY, audioOutputSelect, restartPlayer, "speaker");
+  updateSpeakerNote();
 });
 
 /** deviceId the granted stream is really reading from ("" if unknown). */
@@ -1429,6 +1521,7 @@ function inputDeviceIdOf(stream) {
 /** Rebuild the mic pipeline against the current preference ranking. */
 async function restartRecorder() {
   if (!audioRecorderContext) return;
+  micMonitor.detach();
   if (micStream) micStream.getTracks().forEach(t => t.stop());
   await audioRecorderContext.close();
   const [node, ctx, stream] = await startAudioRecorderWorklet(
@@ -1439,6 +1532,8 @@ async function restartRecorder() {
   micStream = stream;
   activeInputDeviceId = inputDeviceIdOf(stream);
   healInputPriority(stream);
+  ctx.addEventListener("statechange", refreshSessionStatus);
+  attachActiveMicMonitor();
 }
 
 /** Rebuild the playback pipeline against the current preference ranking. */
@@ -1450,24 +1545,39 @@ async function restartPlayer() {
   audioPlayerContext = ctx;
   activeOutputDeviceId = sinkId;
   audioPlayerGain = gain;
+  ctx.addEventListener("statechange", refreshSessionStatus);
   // Switching speakers must not un-mute the output.
   applyOutputGain();
 }
 
-document.getElementById("applyAudio").addEventListener("click", () => {
+function closeAudioModal() {
   audioOverlay.classList.add("hidden");
+  // Stop preview-only capture so the mic indicator light goes off when idle.
+  if (!micStream) {
+    micMonitor.detach();
+    previewMicError = "";
+  }
+  updateActiveMicDisplay();
+}
+
+document.getElementById("applyAudio").addEventListener("click", () => {
+  closeAudioModal();
   // Devices already switched when they were picked; the voice is all that is
   // left, and it is baked into the Live session's config, so a new choice only
   // applies once we reconnect.
   if (getVoice() !== activeVoice) reconnectWithNewLanguage();
 });
 
-document.getElementById("closeAudio").addEventListener("click", () => {
-  audioOverlay.classList.add("hidden");
-});
+document.getElementById("closeAudio").addEventListener("click", closeAudioModal);
 
 audioOverlay.addEventListener("click", (e) => {
-  if (e.target === audioOverlay) audioOverlay.classList.add("hidden");
+  if (e.target === audioOverlay) closeAudioModal();
+});
+
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  if (!audioOverlay.classList.contains("hidden")) closeAudioModal();
+  if (!glossaryOverlay.classList.contains("hidden")) glossaryOverlay.classList.add("hidden");
 });
 
 /**
@@ -1487,7 +1597,11 @@ let deviceChangeTimer = null;
 let deviceSwitchInFlight = false;
 
 async function onDeviceChange() {
-  if (!audioOverlay.classList.contains("hidden")) populateAudioDevices();
+  if (!audioOverlay.classList.contains("hidden")) {
+    await populateAudioDevices();
+    updateSpeakerNote();
+    if (!micStream) await startModalMicPreview();
+  }
   if (deviceSwitchInFlight || (!audioRecorderContext && !audioPlayerContext)) return;
 
   let devices;
@@ -1574,8 +1688,234 @@ document.getElementById("openOverlay").addEventListener("click", () => {
   window.open("/caption", "live-translator-caption");
 });
 
-document.getElementById("openAudio").addEventListener("click", async () => {
+/**
+ * Microphone & speaker diagnostics + clear session status strip
+ */
+const micStatusPill = document.getElementById("micStatusPill");
+const activeMicNameEl = document.getElementById("activeMicName");
+const mainMicMeterFill = document.getElementById("mainMicMeterFill");
+const sessionStateBadge = document.getElementById("sessionStateBadge");
+const sessionStateText = document.getElementById("sessionStateText");
+const modalMicMeter = document.getElementById("modalMicMeter");
+const modalMicMeterFill = document.getElementById("modalMicMeterFill");
+const modalMicStatus = document.getElementById("modalMicStatus");
+const testSpeakerBtn = document.getElementById("testSpeakerBtn");
+const speakerStatusNote = document.getElementById("speakerStatusNote");
+
+let speakerFeedbackTimer = null;
+let lastModalMicHint = "";
+
+function cleanDeviceLabel(raw) {
+  if (!raw) return "";
+  // Windows prefixes virtual endpoints with "Default - " or "Communications - ";
+  // stripping the prefix keeps the real hardware name readable in the pill.
+  return raw.replace(/^(Default|Communications)\s*-\s*/i, "").trim() || raw;
+}
+
+function updateActiveMicDisplay() {
+  if (!activeMicNameEl || !micStatusPill) return;
+  let fullLabel = "";
+  if (micStream) {
+    const track = micStream.getAudioTracks()[0];
+    fullLabel = (track && track.label) || activeMicStreamLabel || "";
+  }
+  if (!fullLabel) {
+    const prefs = getPriority(AUDIO_INPUT_KEY);
+    fullLabel = (prefs[0] && prefs[0].label) || "";
+  }
+  const shortName = cleanDeviceLabel(fullLabel) || "System Default";
+  activeMicNameEl.textContent = shortName;
+
+  const transmitting = audioInitialized && is_audio && !hardwareMicMuted;
+  micStatusPill.classList.toggle("is-muted", !transmitting);
+  micStatusPill.title = fullLabel
+    ? `Microphone: ${fullLabel} — click to test or switch`
+    : "Microphone: System Default — click to test or switch";
+}
+
+function setModalMicHint(text, kind = "") {
+  if (!modalMicStatus) return;
+  const key = `${kind}:${text}`;
+  if (key === lastModalMicHint) return;
+  lastModalMicHint = key;
+  modalMicStatus.textContent = text;
+  modalMicStatus.className = "audio-subnote" + (kind ? ` ${kind}` : "");
+}
+
+const micMonitor = new MicLevelMonitor(({ level, hardwareMuted, label }) => {
+  const hwChanged = hardwareMuted !== hardwareMicMuted;
+  const labelChanged = label && label !== activeMicStreamLabel && !!micStream;
+  hardwareMicMuted = hardwareMuted;
+  if (micStream && label) activeMicStreamLabel = label;
+
+  const transmitting = audioInitialized && is_audio && !hardwareMuted;
+  const mainLevel = transmitting ? level : 0;
+  if (mainMicMeterFill) {
+    mainMicMeterFill.style.transform = `scaleX(${mainLevel.toFixed(3)})`;
+  }
+
+  if (modalMicMeterFill && !audioOverlay.classList.contains("hidden")) {
+    modalMicMeterFill.style.transform = `scaleX(${level.toFixed(3)})`;
+    if (modalMicMeter) {
+      modalMicMeter.setAttribute("aria-valuenow", String(Math.round(level * 100)));
+    }
+    if (previewMicError) {
+      setModalMicHint(previewMicError, "error");
+    } else if (hardwareMuted) {
+      setModalMicHint("Microphone is muted by Windows or headset hardware switch", "warn");
+    } else if (level > 0.1) {
+      setModalMicHint(
+        micRunning && micMuted
+          ? "Signal detected (currently Mic off on main bar)"
+          : "Microphone signal good",
+        "ok"
+      );
+    } else {
+      setModalMicHint(
+        micRunning && micMuted
+          ? "Speak to test (currently Mic off on main bar)"
+          : "Speak to test microphone",
+        ""
+      );
+    }
+  }
+
+  if (hwChanged || labelChanged) {
+    updateActiveMicDisplay();
+    refreshSessionStatus();
+  }
+});
+
+function attachActiveMicMonitor() {
+  if (!micStream) return;
+  previewMicError = "";
+  const track = micStream.getAudioTracks()[0];
+  activeMicStreamLabel = (track && track.label) || "";
+  micMonitor.attach(micStream, audioRecorderContext, { ownsStream: false });
+  updateActiveMicDisplay();
+  refreshSessionStatus();
+}
+
+async function startModalMicPreview() {
+  if (micStream) {
+    attachActiveMicMonitor();
+    return;
+  }
+  previewMicError = "";
+  setModalMicHint("Opening microphone preview…", "");
+  try {
+    const previewStream = await getMicStream(getPriority(AUDIO_INPUT_KEY));
+    if (audioOverlay.classList.contains("hidden") || micStream) {
+      previewStream.getTracks().forEach((t) => t.stop());
+      return;
+    }
+    micMonitor.attach(previewStream, null, { ownsStream: true });
+  } catch (err) {
+    previewMicError =
+      err && err.name === "NotAllowedError"
+        ? "Microphone permission denied — allow access in browser settings"
+        : "Could not access selected microphone";
+    setModalMicHint(previewMicError, "error");
+  }
+}
+
+function updateSpeakerNote(transientText = "", kind = "") {
+  if (!speakerStatusNote) return;
+  if (transientText) {
+    speakerStatusNote.textContent = transientText;
+    speakerStatusNote.className = "audio-subnote" + (kind ? ` ${kind}` : "");
+    return;
+  }
+  if (audioOutputSelect && audioOutputSelect.value) {
+    speakerStatusNote.textContent =
+      "Non-default speaker disables browser echo cancellation — headphones recommended.";
+    speakerStatusNote.className = "audio-subnote warn";
+  } else if (outputMuted) {
+    speakerStatusNote.textContent =
+      "Translation audio is currently Sound off on the main bar.";
+    speakerStatusNote.className = "audio-subnote";
+  } else {
+    speakerStatusNote.textContent = "";
+    speakerStatusNote.className = "audio-subnote";
+  }
+}
+
+if (testSpeakerBtn) {
+  testSpeakerBtn.addEventListener("click", async () => {
+    if (testSpeakerBtn.disabled) return;
+    if (speakerFeedbackTimer) {
+      clearTimeout(speakerFeedbackTimer);
+      speakerFeedbackTimer = null;
+    }
+    testSpeakerBtn.disabled = true;
+    testSpeakerBtn.classList.add("is-playing");
+    testSpeakerBtn.textContent = "Playing…";
+    updateSpeakerNote("Playing test chime…", "ok");
+    try {
+      await playSpeakerTestChime(getPriority(AUDIO_OUTPUT_KEY), audioPlayerContext);
+      updateSpeakerNote(
+        outputMuted
+          ? "Test chime played (Sound off is active on main bar)"
+          : "Test chime played",
+        "ok"
+      );
+    } catch (err) {
+      console.error("Speaker test failed:", err);
+      updateSpeakerNote("Could not play test sound on this speaker", "error");
+    } finally {
+      testSpeakerBtn.disabled = false;
+      testSpeakerBtn.classList.remove("is-playing");
+      testSpeakerBtn.textContent = "Test";
+      speakerFeedbackTimer = setTimeout(() => {
+        speakerFeedbackTimer = null;
+        updateSpeakerNote();
+      }, 3500);
+    }
+  });
+}
+
+function refreshSessionStatus() {
+  if (!sessionStateBadge || !sessionStateText) return;
+  const { src, tgt } = getLanguageNames();
+  const contextSuspended =
+    (audioRecorderContext && audioRecorderContext.state === "suspended") ||
+    (audioPlayerContext && audioPlayerContext.state === "suspended");
+
+  const info = describeSessionState({
+    wsStatus: wsConnectionStatus,
+    audioError: lastAudioError,
+    startingAudio,
+    audioInitialized,
+    contextSuspended,
+    hardwareMicMuted: audioInitialized && hardwareMicMuted,
+    pttMode,
+    isTransmitting: is_audio,
+    micRunning,
+    micMuted,
+    outputMuted,
+    isPlayingOutput: performance.now() < playoutEndMs,
+    simulMode,
+    simulSkippedTarget,
+    sourceName: src,
+    targetName: tgt,
+  });
+
+  sessionStateBadge.dataset.tone = info.tone;
+  sessionStateText.textContent = info.text;
+  updateActiveMicDisplay();
+}
+
+async function openAudioModal() {
   audioOverlay.classList.remove("hidden");
   await populateAudioDevices();
   updateModelDisplay();
-});
+  updateSpeakerNote();
+  await startModalMicPreview();
+}
+
+document.getElementById("openAudio").addEventListener("click", openAudioModal);
+if (micStatusPill) {
+  micStatusPill.addEventListener("click", openAudioModal);
+}
+
+refreshSessionStatus();

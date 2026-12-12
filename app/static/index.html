@@ -91,10 +91,20 @@
           <div class="audio-setting">
             <label for="audioInputSelect">Microphone</label>
             <select id="audioInputSelect"></select>
+            <div class="mic-test-panel" aria-live="polite">
+              <div class="mic-meter-track" role="progressbar" aria-label="Microphone input level" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="modalMicMeter">
+                <div class="mic-meter-fill" id="modalMicMeterFill"></div>
+              </div>
+              <span class="audio-subnote" id="modalMicStatus">Speak to test microphone</span>
+            </div>
           </div>
           <div class="audio-setting">
             <label for="audioOutputSelect">Speaker</label>
-            <select id="audioOutputSelect"></select>
+            <div class="audio-row">
+              <select id="audioOutputSelect"></select>
+              <button id="testSpeakerBtn" type="button" class="audio-test-btn" title="Play a short test chime on this speaker">Test</button>
+            </div>
+            <span class="audio-subnote" id="speakerStatusNote"></span>
           </div>
           <div class="audio-setting">
             <label>Gemini Live model</label>
@@ -116,6 +126,19 @@
         <div id="messages"></div>
 
         <div class="input-container">
+          <div class="session-status-strip" id="sessionStatusStrip">
+            <button type="button" class="mic-status-pill" id="micStatusPill" title="Open Voice &amp; Audio settings to test or switch devices">
+              <span class="mic-pill-icon" aria-hidden="true"></span>
+              <span class="mic-pill-name" id="activeMicName">System Default</span>
+              <span class="mini-meter-track" aria-hidden="true">
+                <span class="mini-meter-fill" id="mainMicMeterFill"></span>
+              </span>
+            </button>
+            <div class="session-state-badge" id="sessionStateBadge" data-tone="warn" role="status" aria-live="polite">
+              <span class="session-state-dot" aria-hidden="true"></span>
+              <span id="sessionStateText">Connecting to server…</span>
+            </div>
+          </div>
           <div class="input-wrapper">
             <!-- Simul is one-way into the target and stays silent on speech
                  that is already in it, which on screen is indistinguishable

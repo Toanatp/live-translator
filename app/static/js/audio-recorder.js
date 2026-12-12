@@ -33,7 +33,7 @@ function micConstraints(deviceId) {
  * yields a stream — but a permission refusal aborts immediately, since every
  * remaining attempt would fail the same way and the caller should say so.
  */
-async function getMicStream(prefs) {
+export async function getMicStream(prefs) {
   const base = { audio: { channelCount: 1, ...AUDIO_PROCESSING } };
   if (!prefs || !prefs.length) return navigator.mediaDevices.getUserMedia(base);
 

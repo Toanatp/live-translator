@@ -203,14 +203,39 @@ h1 {
 }
 
 .toggle-console-btn {
-  padding: 0.3rem 0.75rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+  padding: 0.32rem 0.75rem;
   border: 1px solid rgba(255, 255, 255, 0.4);
-  border-radius: 4px;
+  border-radius: 6px;
   background: rgba(255, 255, 255, 0.15);
   color: white;
   font-size: 0.8rem;
   cursor: pointer;
   transition: all 0.2s ease;
+}
+
+.toggle-console-btn::before {
+  content: "";
+  flex: none;
+  width: 1.05em;
+  height: 1.05em;
+  background-color: currentColor;
+  -webkit-mask: var(--btn-icon) center / contain no-repeat;
+  mask: var(--btn-icon) center / contain no-repeat;
+}
+
+#openAudio {
+  --btn-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='%23000' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='M10 5H3m9 14H3M14 3v4m2 10v4m5-9h-9m9 7h-5m5-14h-7m-6 5v4m0-2H3'/%3E%3C/svg%3E");
+}
+
+#openGlossary {
+  --btn-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='%23000' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='M12 5v16m8.001-2A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2a5 5 0 0 1 4-2z'/%3E%3C/svg%3E");
+}
+
+#openOverlay {
+  --btn-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cg fill='none' stroke='%23000' stroke-linecap='round' stroke-linejoin='round' stroke-width='2'%3E%3Crect width='18' height='14' x='3' y='5' rx='2' ry='2'/%3E%3Cpath d='M7 15h4m4 0h2M7 11h2m4 0h4'/%3E%3C/g%3E%3C/svg%3E");
 }
 
 .toggle-console-btn:hover:not(:disabled) {
@@ -375,8 +400,133 @@ h1 {
 .input-container {
   border-top: 1px solid var(--border-color);
   background-color: white;
-  padding: 1.5rem 2rem;
+  padding: 0.85rem 2rem 1.25rem;
   box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.05);
+}
+
+/* Slim, non-intrusive status strip above controls */
+.session-status-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  flex-wrap: wrap;
+  padding-bottom: 0.65rem;
+  margin-bottom: 0.75rem;
+  border-bottom: 1px solid #f1f3f4;
+}
+
+.mic-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  width: auto;
+  padding: 0.24rem 0.65rem;
+  border-radius: 999px;
+  border: 1px solid #e0e3e7;
+  background: #f8f9fa;
+  color: #3c4043;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.3;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.mic-status-pill:hover {
+  background: #f1f3f4;
+  border-color: #bdc1c6;
+}
+
+.mic-pill-icon {
+  flex: none;
+  width: 0.95rem;
+  height: 0.95rem;
+  background-color: #1e8e3e;
+  --pill-mic-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cg fill='none' stroke='%23000' stroke-linecap='round' stroke-linejoin='round' stroke-width='2'%3E%3Cpath d='M12 19v3m7-12v2a7 7 0 0 1-14 0v-2'/%3E%3Crect width='6' height='13' x='9' y='2' rx='3'/%3E%3C/g%3E%3C/svg%3E");
+  -webkit-mask: var(--pill-mic-icon) center / contain no-repeat;
+  mask: var(--pill-mic-icon) center / contain no-repeat;
+}
+
+.mic-status-pill.is-muted .mic-pill-icon {
+  background-color: #80868b;
+  --pill-mic-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cg fill='none' stroke='%23000' stroke-linecap='round' stroke-linejoin='round' stroke-width='2'%3E%3Cpath d='M12 19v3m3-12.66V5a3 3 0 0 0-5.68-1.33m7.63 13.28A7 7 0 0 1 5 12v-2m13.89 3.23A7 7 0 0 0 19 12v-2M2 2l20 20'/%3E%3Cpath d='M9 9v3a3 3 0 0 0 5.12 2.12'/%3E%3C/g%3E%3C/svg%3E");
+}
+
+.mic-pill-name {
+  max-width: 210px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mini-meter-track {
+  flex: none;
+  width: 40px;
+  height: 5px;
+  border-radius: 999px;
+  background: #e0e3e7;
+  overflow: hidden;
+}
+
+.mic-status-pill.is-muted .mini-meter-track {
+  opacity: 0.55;
+}
+
+.mini-meter-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #34a853 0%, #34a853 72%, #fbbc04 100%);
+  transform-origin: left center;
+  transform: scaleX(0);
+  transition: transform 45ms linear;
+}
+
+.session-state-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.8125rem;
+  color: #5f6368;
+  line-height: 1.35;
+}
+
+.session-state-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: #9aa0a6;
+}
+
+.session-state-badge[data-tone="ok"] {
+  color: #1e8e3e;
+}
+.session-state-badge[data-tone="ok"] .session-state-dot {
+  background-color: #34a853;
+}
+
+.session-state-badge[data-tone="warn"] {
+  color: #b06000;
+}
+.session-state-badge[data-tone="warn"] .session-state-dot {
+  background-color: #f9ab00;
+}
+
+.session-state-badge[data-tone="error"] {
+  color: #c5221f;
+}
+.session-state-badge[data-tone="error"] .session-state-dot {
+  background-color: #ea4335;
+}
+
+.session-state-badge[data-tone="info"] {
+  color: #1967d2;
+}
+.session-state-badge[data-tone="info"] .session-state-dot {
+  background-color: #1a73e8;
 }
 
 #messageForm {
@@ -485,25 +635,25 @@ button {
   background-color: #3c4043;
 }
 
-/* Microphone: red while it is actually capturing. */
+/* Microphone: red while it is actually capturing. Unified Lucide 2px icons. */
 #startAudioButton {
   background-color: #e53935;
-  --av-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5-3c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z'/%3E%3C/svg%3E");
+  --av-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cg fill='none' stroke='%23000' stroke-linecap='round' stroke-linejoin='round' stroke-width='2'%3E%3Cpath d='M12 19v3m7-12v2a7 7 0 0 1-14 0v-2'/%3E%3Crect width='6' height='13' x='9' y='2' rx='3'/%3E%3C/g%3E%3C/svg%3E");
 }
 
 #startAudioButton.muted {
-  --av-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M19 11h-1.7c0 .74-.16 1.43-.43 2.05l1.23 1.23c.56-.98.9-2.09.9-3.28zm-4.02.17c0-.06.02-.11.02-.17V5c0-1.66-1.34-3-3-3S9 3.34 9 5v.18l5.98 5.99zM4.27 3L3 4.27l6.01 6.01V11c0 1.66 1.33 3 2.99 3 .22 0 .44-.03.65-.08l1.66 1.66c-.71.33-1.5.52-2.31.52-2.76 0-5.3-2.1-5.3-5.1H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c.91-.13 1.77-.45 2.54-.9L19.73 21 21 19.73 4.27 3z'/%3E%3C/svg%3E");
+  --av-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cg fill='none' stroke='%23000' stroke-linecap='round' stroke-linejoin='round' stroke-width='2'%3E%3Cpath d='M12 19v3m3-12.66V5a3 3 0 0 0-5.68-1.33m7.63 13.28A7 7 0 0 1 5 12v-2m13.89 3.23A7 7 0 0 0 19 12v-2M2 2l20 20'/%3E%3Cpath d='M9 9v3a3 3 0 0 0 5.12 2.12'/%3E%3C/g%3E%3C/svg%3E");
 }
 
 /* Speaker: blue, not red — red on a second button next to a live microphone
    would read as a second recording indicator. */
 #outputMuteButton {
   background-color: var(--primary-color);
-  --av-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z'/%3E%3C/svg%3E");
+  --av-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='%23000' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298zM16 9a5 5 0 0 1 0 6m3.364 3.364a9 9 0 0 0 0-12.728'/%3E%3C/svg%3E");
 }
 
 #outputMuteButton.muted {
-  --av-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z'/%3E%3C/svg%3E");
+  --av-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='%23000' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='M16 9a5 5 0 0 1 .95 2.293m2.414-5.657a9 9 0 0 1 1.889 9.96M2 2l20 20M7 7l-.587.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298V11M9.828 4.172A.686.686 0 0 1 11 4.657v.686'/%3E%3C/svg%3E");
 }
 
 #startAudioButton:hover:not(:disabled) {
@@ -631,9 +781,10 @@ button {
   .container { border-right: none; }
   #messages { padding: 1rem; }
   .bubble { max-width: 85%; }
-  .input-container { padding: 1rem; }
+  .input-container { padding: 0.75rem 1rem 1rem; }
   .input-wrapper { width: 100%; flex-direction: column; }
-  button { width: 100%; }
+  .av-controls button { width: 100%; }
+  .toggle-console-btn, .mic-status-pill, .audio-test-btn { width: auto; }
 }
 
 /* Glossary modal */
@@ -850,6 +1001,104 @@ button {
   color: var(--agent-text-color);
   width: 100%;
   cursor: pointer;
+}
+
+.audio-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.audio-row select {
+  flex: 1;
+  min-width: 0;
+}
+
+.audio-test-btn {
+  flex: none;
+  width: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+  padding: 0.48rem 0.85rem;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  background: var(--input-bg);
+  color: var(--agent-text-color);
+  font-size: 0.85rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.audio-test-btn::before {
+  content: "";
+  flex: none;
+  width: 1.05em;
+  height: 1.05em;
+  background-color: currentColor;
+  --test-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='%23000' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298zM16 9a5 5 0 0 1 0 6m3.364 3.364a9 9 0 0 0 0-12.728'/%3E%3C/svg%3E");
+  -webkit-mask: var(--test-icon) center / contain no-repeat;
+  mask: var(--test-icon) center / contain no-repeat;
+}
+
+.audio-test-btn:hover:not(:disabled) {
+  background: #eef0f2;
+  border-color: #bdc1c6;
+}
+
+.audio-test-btn.is-playing {
+  color: var(--primary-color);
+  border-color: rgba(66, 133, 244, 0.45);
+  background: rgba(66, 133, 244, 0.08);
+}
+
+.audio-test-btn.is-playing::before {
+  --test-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='%23000' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='M2 10v3m4-7v11m4-14v18m4-13v7m4-10v13m4-8v3'/%3E%3C/svg%3E");
+}
+
+.mic-test-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  margin-top: 0.4rem;
+}
+
+.mic-meter-track {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: #eef0f2;
+  overflow: hidden;
+}
+
+.mic-meter-fill {
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #34a853 0%, #34a853 68%, #fbbc04 88%, #ea4335 100%);
+  transform-origin: left center;
+  transform: scaleX(0);
+  transition: transform 45ms linear;
+}
+
+.audio-subnote {
+  font-size: 0.78rem;
+  color: #5f6368;
+  line-height: 1.4;
+  min-height: 1.1em;
+}
+
+.audio-subnote.ok {
+  color: #137333;
+}
+
+.audio-subnote.warn {
+  color: #b06000;
+}
+
+.audio-subnote.error {
+  color: #c5221f;
 }
 
 .audio-actions {
