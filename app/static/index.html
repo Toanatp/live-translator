@@ -4,8 +4,9 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Live Translator</title>
-    <link rel="stylesheet" href="/static/css/style.css">
-    <script src="/static/js/app.js" type="module"></script>
+    <link rel="stylesheet" href="/static/css/style.css?v=20261213d">
+    <link rel="stylesheet" href="/static/css/modern-select.css?v=20261213d">
+    <script src="/static/js/app.js?v=20261213d" type="module"></script>
   </head>
 
   <body>
@@ -328,10 +329,24 @@
         </section>
 
         <!-- Center Transcript Stream -->
-        <div id="messages" aria-live="polite"></div>
+        <div class="conversation-stage">
+          <div id="messages" aria-live="polite"></div>
+          <button type="button" id="scrollToBottomBtn" class="scroll-bottom-btn hidden" aria-label="Đi tới tin nhắn mới nhất">
+            <span aria-hidden="true">↓</span>
+            <span>Tin nhắn mới nhất</span>
+          </button>
+        </div>
 
         <!-- Bottom Hero Control Dock -->
         <section class="input-container">
+          <div class="live-activity-bar hidden" id="liveActivityBar" role="status" aria-live="polite">
+            <span class="live-wave" aria-hidden="true">
+              <i></i><i></i><i></i><i></i><i></i>
+            </span>
+            <span id="liveActivityText">Đang lắng nghe…</span>
+            <button type="button" id="reconnectBtn" class="reconnect-inline-btn hidden">Kết nối lại</button>
+          </div>
+
           <div class="session-status-strip" id="sessionStatusStrip">
             <button type="button" class="mic-status-pill" id="micStatusPill" title="Nhấn để thử hoặc đổi micro &amp; loa">
               <span class="mic-pill-icon" aria-hidden="true"></span>

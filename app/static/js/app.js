@@ -13,6 +13,15 @@ import {
   TranscriptAccumulator,
   describeSessionState,
 } from "./audio-diagnostics.js";
+import {
+  ConversationStore,
+  detectTurnSpeaker,
+  renderConversationMessage,
+  SmartAutoScroller,
+  playTurnAudio,
+  formatTime,
+} from "./conversation-ui.js";
+import { enhanceAllSelects, syncAllSelects } from "./modern-select.js";
 
 const userId = "demo-user";
 let sessionId = "demo-session-" + Math.random().toString(36).substring(7);
@@ -95,6 +104,13 @@ const testSpeakerBtn = document.getElementById("testSpeakerBtn");
 const speakerStatusNote = document.getElementById("speakerStatusNote");
 const guestLangLockBtn = document.getElementById("guestLangLockBtn");
 const newGuestBtn = document.getElementById("newGuestBtn");
+const scrollToBottomBtn = document.getElementById("scrollToBottomBtn");
+const liveActivityBar = document.getElementById("liveActivityBar");
+const liveActivityText = document.getElementById("liveActivityText");
+const reconnectBtn = document.getElementById("reconnectBtn");
+let replayGuardUntilMs = 0;
+let playingTurnId = null;
+let currentTurnId = null;
 let autoDetectCode = "auto";
 let autoDetectLabel = "Auto-detect";
 let detectedGuestLang = null; // { code, name } | null
@@ -159,24 +175,58 @@ if (!simulMode && sourceLangSelect.value === targetLangSelect.value) {
   }
 }
 
-// Custom dropdown logic
+const LANG_CHECK_SVG =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>';
+const LANG_SEARCH_SVG =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>';
+
+function normalizeLangSearch(str) {
+  return (str || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+}
+
+// Custom dropdown logic (ChatGPT-style floating menu with inline search & checkmarks)
 function populateDropdown(hiddenInput, trigger, dropdown, selectedCode, languages, popular, allCodes) {
   dropdown.innerHTML = "";
   let foundSelected = false;
 
+  const searchWrap = document.createElement("div");
+  searchWrap.className = "custom-select-search";
+  searchWrap.innerHTML = `${LANG_SEARCH_SVG}<input type="text" placeholder="Tìm kiếm ngôn ngữ…" autocomplete="off" spellcheck="false" />`;
+  const searchInput = searchWrap.querySelector("input");
+  searchWrap.addEventListener("click", (e) => e.stopPropagation());
+  dropdown.appendChild(searchWrap);
+
+  const listWrap = document.createElement("div");
+  listWrap.className = "custom-select-list";
+  dropdown.appendChild(listWrap);
+
   function addOption(code) {
     const div = document.createElement("div");
     div.className = "custom-select-option";
-    if (code === selectedCode) { div.classList.add("selected"); foundSelected = true; }
-    div.textContent = languages[code];
+    const isSel = code === selectedCode;
+    if (isSel) { div.classList.add("selected"); foundSelected = true; }
     div.dataset.value = code;
+    div.dataset.searchText = normalizeLangSearch(`${languages[code]} ${code}`);
+
+    const labelSpan = document.createElement("span");
+    labelSpan.textContent = languages[code];
+    const checkSpan = document.createElement("span");
+    checkSpan.className = "cs-check";
+    if (isSel) checkSpan.innerHTML = LANG_CHECK_SVG;
+    div.append(labelSpan, checkSpan);
+
     div.addEventListener("click", () => {
       const previous = hiddenInput.value;
       hiddenInput.value = code;
       rememberLang(hiddenInput, code);
       trigger.textContent = languages[code];
-      dropdown.querySelectorAll(".custom-select-option").forEach(o => o.classList.remove("selected"));
+      listWrap.querySelectorAll(".custom-select-option").forEach((o) => {
+        o.classList.remove("selected");
+        const c = o.querySelector(".cs-check");
+        if (c) c.innerHTML = "";
+      });
       div.classList.add("selected");
+      checkSpan.innerHTML = LANG_CHECK_SVG;
       dropdown.classList.remove("open");
       // Runs before the reconnect so the session opens on the corrected pair
       // rather than on one the UI is about to move away from.
@@ -186,14 +236,23 @@ function populateDropdown(hiddenInput, trigger, dropdown, selectedCode, language
       syncAutoDetectUi();
       reconnectWithNewLanguage();
     });
-    dropdown.appendChild(div);
+    listWrap.appendChild(div);
   }
 
   for (const code of popular) addOption(code);
   const divider = document.createElement("div");
   divider.className = "custom-select-divider";
-  dropdown.appendChild(divider);
+  listWrap.appendChild(divider);
   for (const code of allCodes) addOption(code);
+
+  searchInput.addEventListener("input", () => {
+    const q = normalizeLangSearch(searchInput.value.trim());
+    divider.style.display = q ? "none" : "";
+    for (const opt of listWrap.querySelectorAll(".custom-select-option")) {
+      const match = !q || (opt.dataset.searchText || "").includes(q);
+      opt.style.display = match ? "" : "none";
+    }
+  });
 
   if (foundSelected) {
     hiddenInput.value = selectedCode;
@@ -202,8 +261,12 @@ function populateDropdown(hiddenInput, trigger, dropdown, selectedCode, language
     const fallback = popular[0];
     hiddenInput.value = fallback;
     trigger.textContent = languages[fallback];
-    const first = dropdown.querySelector('.custom-select-option');
-    if (first) first.classList.add("selected");
+    const first = listWrap.querySelector(".custom-select-option");
+    if (first) {
+      first.classList.add("selected");
+      const c = first.querySelector(".cs-check");
+      if (c) c.innerHTML = LANG_CHECK_SVG;
+    }
   }
 }
 
@@ -216,16 +279,31 @@ function setupCustomSelect(hiddenInput, trigger, dropdown, defaultCode, language
     document.querySelectorAll(".custom-select-dropdown.open").forEach(d => {
       if (d !== dropdown) d.classList.remove("open");
     });
+    const opening = !dropdown.classList.contains("open");
     dropdown.classList.toggle("open");
-    // Scroll to selected item
-    const selected = dropdown.querySelector(".selected");
-    if (selected) selected.scrollIntoView({ block: "center" });
+    if (opening) {
+      const searchInput = dropdown.querySelector(".custom-select-search input");
+      if (searchInput) {
+        searchInput.value = "";
+        searchInput.dispatchEvent(new Event("input"));
+      }
+      const selected = dropdown.querySelector(".selected");
+      if (selected) selected.scrollIntoView({ block: "center" });
+      if (searchInput) {
+        requestAnimationFrame(() => searchInput.focus({ preventScroll: true }));
+      }
+    }
   });
 }
 
-// Close dropdowns on outside click
+// Close dropdowns on outside click or Escape
 document.addEventListener("click", () => {
   document.querySelectorAll(".custom-select-dropdown.open").forEach(d => d.classList.remove("open"));
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    document.querySelectorAll(".custom-select-dropdown.open").forEach(d => d.classList.remove("open"));
+  }
 });
 
 // Populate language selectors from API
@@ -420,41 +498,199 @@ function getWebSocketUrl() {
 const messagesDiv = document.getElementById("messages");
 const statusIndicator = document.getElementById("statusIndicator");
 const statusText = document.getElementById("statusText");
-let currentMessageId = null;
-let currentBubbleElement = null;
-let currentInputTranscriptionId = null;
-let currentInputTranscriptionElement = null;
+const conversationStore = new ConversationStore();
+const turnElements = new Map();
+const scroller = new SmartAutoScroller(messagesDiv, scrollToBottomBtn);
+
+// Minimal edge-hover scrollbar: hidden by default, reveals a subtle handle when
+// hovering near the right viewport edge or actively scrolling.
+if (messagesDiv) {
+  let scrollHideTimer = null;
+  document.addEventListener("mousemove", (e) => {
+    const nearRightEdge = window.innerWidth - e.clientX <= 28;
+    messagesDiv.classList.toggle("is-edge-hover", nearRightEdge);
+  }, { passive: true });
+  document.documentElement.addEventListener("mouseleave", () => {
+    messagesDiv.classList.remove("is-edge-hover");
+  });
+  messagesDiv.addEventListener("scroll", () => {
+    messagesDiv.classList.add("is-scrolling");
+    clearTimeout(scrollHideTimer);
+    scrollHideTimer = setTimeout(() => {
+      messagesDiv.classList.remove("is-scrolling");
+    }, 900);
+  }, { passive: true });
+}
 const inputAccumulator = new TranscriptAccumulator();
-let currentOutputTranscriptionId = null;
-let currentOutputTranscriptionElement = null;
 const outputAccumulator = new TranscriptAccumulator();
 let hasOutputTranscriptionInTurn = false;
 let simulIdleTimer = null;
 const SIMUL_IDLE_MS = 2000;
 
+function getStaffLangCode() {
+  if (simulMode) return targetLangSelect.value || "vi";
+  if (sourceLangSelect.value === autoDetectCode) return targetLangSelect.value || "vi";
+  return sourceLangSelect.value || "vi";
+}
+
+function getGuestLangCode() {
+  if (simulMode) return "auto";
+  if (sourceLangSelect.value === autoDetectCode || targetLangSelect.value === autoDetectCode) {
+    return (detectedGuestLang && detectedGuestLang.code) || "auto";
+  }
+  return targetLangSelect.value || "en";
+}
+
+function ensureActiveTurn() {
+  if (currentTurnId && conversationStore.get(currentTurnId)) {
+    return currentTurnId;
+  }
+  const id = "t-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 6);
+  currentTurnId = id;
+  conversationStore.upsert(id, {
+    turnId: id,
+    speaker: simulMode ? "guest" : "unknown",
+    sourceLanguage: getStaffLangCode(),
+    targetLanguage: getGuestLangCode(),
+    timestamp: Date.now(),
+    status: "transcribing",
+    isFinal: false,
+  });
+  return id;
+}
+
+function renderTurn(turnId) {
+  const msg = conversationStore.get(turnId);
+  if (!msg) return;
+
+  const staffLang = getStaffLangCode();
+  const guestLang = getGuestLangCode();
+  if (!msg.speakerManual) {
+    msg.speaker = detectTurnSpeaker({
+      originalText: msg.originalText,
+      translatedText: msg.translatedText,
+      staffLang,
+      guestLang,
+      mode: simulMode ? "simul" : "conversation",
+    });
+  }
+
+  const existing = turnElements.get(turnId) || null;
+  const el = renderConversationMessage(existing, msg, {
+    view: "host",
+    staffLangCode: staffLang,
+    guestLangCode: guestLang,
+    isPlaying: playingTurnId === turnId,
+    allowRoleToggle: !simulMode,
+    onReplay: handleReplayTurn,
+    onToggleRole: handleToggleTurnRole,
+  });
+
+  if (!existing) {
+    turnElements.set(turnId, el);
+    messagesDiv.appendChild(el);
+  }
+  scroller.onNewContent();
+}
+
+function handleToggleTurnRole(turnId) {
+  const msg = conversationStore.get(turnId);
+  if (!msg) return;
+  msg.speaker = msg.speaker === "staff" ? "guest" : "staff";
+  msg.speakerManual = true;
+  renderTurn(turnId);
+  refreshSessionStatus();
+}
+
+function handleReplayTurn(turnId) {
+  const msg = conversationStore.get(turnId);
+  if (!msg) return;
+  const fallbackLang = msg.speaker === "staff" ? getGuestLangCode() : getStaffLangCode();
+  playTurnAudio(msg, {
+    outputPrefs: getPriority(AUDIO_OUTPUT_KEY),
+    activeContext: audioPlayerContext,
+    fallbackLang: fallbackLang === "auto" ? "en" : fallbackLang,
+    onStart: (durationMs) => {
+      const prev = playingTurnId;
+      playingTurnId = turnId;
+      // Gate mic forwarding while replaying so speaker output cannot loop back.
+      replayGuardUntilMs = performance.now() + durationMs + 350;
+      if (prev && prev !== turnId) renderTurn(prev);
+      renderTurn(turnId);
+      refreshSessionStatus();
+    },
+    onEnd: () => {
+      const prev = playingTurnId;
+      playingTurnId = null;
+      if (prev) renderTurn(prev);
+      refreshSessionStatus();
+    },
+  }).catch((err) => {
+    console.warn("Replay audio failed:", err);
+  });
+}
+
+function clearConversationFeed() {
+  conversationStore.clear();
+  turnElements.clear();
+  messagesDiv.innerHTML = "";
+  scroller.reset();
+}
+
+let convoPauseTimer = null;
+let convoTurnWatchdog = null;
+const CONVO_PAUSE_TO_TRANSLATING_MS = 1200;
+const CONVO_STALL_TIMEOUT_MS = 4500;
+const CONVO_OUTPUT_STALL_TIMEOUT_MS = 6000;
+
+function clearConvoTimers() {
+  if (convoPauseTimer) { clearTimeout(convoPauseTimer); convoPauseTimer = null; }
+  if (convoTurnWatchdog) { clearTimeout(convoTurnWatchdog); convoTurnWatchdog = null; }
+}
+
+function armConvoTurnWatchdog(timeoutMs) {
+  if (simulMode) return;
+  if (convoTurnWatchdog) clearTimeout(convoTurnWatchdog);
+  convoTurnWatchdog = setTimeout(() => {
+    convoTurnWatchdog = null;
+    if (!currentTurnId || pttActivityOpen) return;
+    // If Gemini stayed silent (e.g. echo guard or noise) without emitting
+    // turnComplete, finalize cleanly so the UI never freezes on "Đang dịch…".
+    finalizeTurn();
+  }, timeoutMs);
+}
+
+function scheduleConvoTranslatingState(turnId) {
+  if (simulMode) return;
+  if (convoPauseTimer) clearTimeout(convoPauseTimer);
+  convoPauseTimer = setTimeout(() => {
+    convoPauseTimer = null;
+    if (currentTurnId !== turnId || pttActivityOpen) return;
+    const msg = conversationStore.get(turnId);
+    if (msg && !msg.translatedText && msg.status === "transcribing") {
+      msg.status = "translating";
+      renderTurn(turnId);
+      refreshSessionStatus();
+    }
+  }, CONVO_PAUSE_TO_TRANSLATING_MS);
+}
+
 function finalizeTurn() {
-  if (currentBubbleElement) {
-    const ti = currentBubbleElement.querySelector(".typing-indicator");
-    if (ti) ti.remove();
+  clearConvoTimers();
+  if (currentTurnId) {
+    const msg = conversationStore.get(currentTurnId);
+    if (msg) {
+      msg.status = "completed";
+      msg.isFinal = true;
+      renderTurn(currentTurnId);
+    }
   }
-  if (currentOutputTranscriptionElement) {
-    const ti = currentOutputTranscriptionElement.querySelector(".typing-indicator");
-    if (ti) ti.remove();
-  }
-  if (currentInputTranscriptionElement) {
-    const ti = currentInputTranscriptionElement.querySelector(".typing-indicator");
-    if (ti) ti.remove();
-  }
-  currentMessageId = null;
-  currentBubbleElement = null;
-  currentInputTranscriptionId = null;
-  currentInputTranscriptionElement = null;
+  currentTurnId = null;
   inputAccumulator.reset();
-  currentOutputTranscriptionId = null;
-  currentOutputTranscriptionElement = null;
   outputAccumulator.reset();
   hasOutputTranscriptionInTurn = false;
   sawInputInTurn = false;
+  refreshSessionStatus();
 }
 
 function flashSimulTargetSkipped() {
@@ -521,72 +757,33 @@ function updateConnectionStatus(status) {
   refreshSessionStatus();
 }
 
-function createMessageBubble(text, isUser, isPartial = false) {
-  const messageDiv = document.createElement("div");
-  messageDiv.className = `message ${isUser ? "user" : "agent"}`;
-
-  const bubbleDiv = document.createElement("div");
-  bubbleDiv.className = "bubble";
-
-  const textP = document.createElement("p");
-  textP.className = "bubble-text";
-  textP.textContent = text;
-
-  if (isPartial && !isUser) {
-    const typingSpan = document.createElement("span");
-    typingSpan.className = "typing-indicator";
-    textP.appendChild(typingSpan);
-  }
-
-  bubbleDiv.appendChild(textP);
-  messageDiv.appendChild(bubbleDiv);
-  return messageDiv;
-}
-
-function updateMessageBubble(element, text, isPartial = false) {
-  const textElement = element.querySelector(".bubble-text");
-  const existingIndicator = textElement.querySelector(".typing-indicator");
-  if (existingIndicator) existingIndicator.remove();
-
-  textElement.textContent = text;
-
-  if (isPartial) {
-    const typingSpan = document.createElement("span");
-    typingSpan.className = "typing-indicator";
-    textElement.appendChild(typingSpan);
-  }
-}
-
 function addSystemMessage(text) {
   const messageDiv = document.createElement("div");
   messageDiv.className = "system-message";
   messageDiv.textContent = text;
   messagesDiv.appendChild(messageDiv);
-  scrollToBottom();
+  scroller.onNewContent();
   return messageDiv;
 }
 
-function scrollToBottom() {
-  messagesDiv.scrollTop = messagesDiv.scrollHeight;
+if (reconnectBtn) {
+  reconnectBtn.addEventListener("click", () => {
+    if (wsConnectionStatus === "disconnected") {
+      updateConnectionStatus("connecting");
+      connectWebsocket();
+    }
+  });
 }
-
-let connectingMsg = null;
 
 // WebSocket handlers
 function connectWebsocket() {
   const ws_url = getWebSocketUrl();
   const socket = new WebSocket(ws_url);
   websocket = socket;
-  if (connectingMsg) connectingMsg.remove();
-  connectingMsg = addSystemMessage("Connecting...");
 
   socket.onopen = function () {
     updateConnectionStatus("connected");
     overlayChannel.postMessage({ type: "connected" });
-    if (connectingMsg) {
-      connectingMsg.remove();
-      connectingMsg = null;
-    }
     startAudioButton.disabled = startingAudio;
     pttToggle.disabled = false;
     // First message carries the browser's Live session settings.
@@ -621,13 +818,11 @@ function connectWebsocket() {
       syncAutoDetectUi();
       refreshSessionStatus();
       if (prevCode && prevCode !== next.code) {
-        addSystemMessage(`Switched guest language to ${detectedGuestLang.name}`);
+        addSystemMessage(`Đã chuyển ngôn ngữ khách sang ${detectedGuestLang.name}`);
       }
     }
 
-    // Handle input transcription (user's spoken words). Do not lock out later
-    // chunks after an intermediate `finished: true` — multi-clause utterances
-    // stream multiple finalized sub-segments within a single turn.
+    // Handle input transcription (spoken words) — updates the unified active turn
     if (serverMsg.inputTranscription && serverMsg.inputTranscription.text) {
       const transcriptionText = serverMsg.inputTranscription.text;
       const isFinished = Boolean(serverMsg.inputTranscription.finished);
@@ -635,27 +830,36 @@ function connectWebsocket() {
       const fullInput = inputAccumulator.feed(transcriptionText, isFinished);
       const renderedInput = applyDisplayMap(cleanCJKSpaces(fullInput));
 
-      if (currentInputTranscriptionId == null) {
-        currentInputTranscriptionId = Math.random().toString(36).substring(7);
-        currentInputTranscriptionElement = createMessageBubble(renderedInput, true, !isFinished);
-        currentInputTranscriptionElement.id = currentInputTranscriptionId;
-        currentInputTranscriptionElement.classList.add("transcription");
-        messagesDiv.appendChild(currentInputTranscriptionElement);
-      } else {
-        updateMessageBubble(currentInputTranscriptionElement, renderedInput, !isFinished);
-      }
+      const turnId = ensureActiveTurn();
+      const existingMsg = conversationStore.get(turnId);
+      const nextStatus = isFinished && !(existingMsg && existingMsg.translatedText)
+        ? "translating"
+        : (existingMsg && existingMsg.translatedText ? "translating" : "transcribing");
+
+      conversationStore.upsert(turnId, {
+        originalText: renderedInput,
+        status: nextStatus,
+      });
+      renderTurn(turnId);
+      refreshSessionStatus();
 
       if (simulMode && isFinished && fullInput.length >= 260) {
-        currentInputTranscriptionId = null;
-        currentInputTranscriptionElement = null;
-        inputAccumulator.reset();
+        finalizeTurn();
+      } else if (!simulMode) {
+        if (nextStatus === "transcribing") {
+          scheduleConvoTranslatingState(turnId);
+        } else if (convoPauseTimer) {
+          clearTimeout(convoPauseTimer);
+          convoPauseTimer = null;
+        }
+        armConvoTurnWatchdog(CONVO_STALL_TIMEOUT_MS);
       }
-      scrollToBottom();
       resetSimulIdleTimer();
     }
 
-    // Handle output transcription (translated speech)
+    // Handle output transcription (translated speech) — attaches to the SAME turn
     if (serverMsg.outputTranscription && serverMsg.outputTranscription.text) {
+      if (convoPauseTimer) { clearTimeout(convoPauseTimer); convoPauseTimer = null; }
       const transcriptionText = serverMsg.outputTranscription.text;
       const isFinished = Boolean(serverMsg.outputTranscription.finished);
       hasOutputTranscriptionInTurn = true;
@@ -667,14 +871,17 @@ function connectWebsocket() {
 
       const fullOutput = outputAccumulator.feed(transcriptionText, isFinished);
       const renderedOutput = applyDisplayMap(fullOutput);
-      if (currentOutputTranscriptionId == null) {
-        currentOutputTranscriptionId = Math.random().toString(36).substring(7);
-        currentOutputTranscriptionElement = createMessageBubble(renderedOutput, false, !isFinished);
-        currentOutputTranscriptionElement.id = currentOutputTranscriptionId;
-        currentOutputTranscriptionElement.classList.add("transcription");
-        messagesDiv.appendChild(currentOutputTranscriptionElement);
-      } else {
-        updateMessageBubble(currentOutputTranscriptionElement, renderedOutput, !isFinished);
+
+      const turnId = ensureActiveTurn();
+      conversationStore.upsert(turnId, {
+        translatedText: renderedOutput,
+        status: isFinished ? "completed" : "translating",
+        isFinal: isFinished,
+      });
+      renderTurn(turnId);
+      refreshSessionStatus();
+      if (!simulMode) {
+        armConvoTurnWatchdog(CONVO_OUTPUT_STALL_TIMEOUT_MS);
       }
 
       overlayChannel.postMessage({
@@ -683,11 +890,8 @@ function connectWebsocket() {
         finished: isFinished,
       });
       if (simulMode && isFinished && fullOutput.length >= 260) {
-        currentOutputTranscriptionId = null;
-        currentOutputTranscriptionElement = null;
-        outputAccumulator.reset();
+        finalizeTurn();
       }
-      scrollToBottom();
       resetSimulIdleTimer();
     }
 
@@ -709,15 +913,17 @@ function connectWebsocket() {
         if (part.inlineData) {
           const mimeType = part.inlineData.mimeType;
           const data = part.inlineData.data;
-          // Muted output drops the chunk rather than just turning the gain
-          // down: the model streams far faster than realtime, so a minute of
-          // muted speech would otherwise sit in the worklet's ring buffer and
-          // pour out on unmute. Unmuting resumes with whatever is being said
-          // then, which is what a mute is expected to do.
-          if (mimeType && mimeType.startsWith("audio/pcm") && audioPlayerNode && !outputMuted) {
+          if (mimeType && mimeType.startsWith("audio/pcm")) {
             const pcmBuffer = base64ToArray(data);
-            audioPlayerNode.port.postMessage(pcmBuffer);
-            noteOutputAudioChunk(pcmBuffer.byteLength);
+            const turnId = ensureActiveTurn();
+            conversationStore.appendAudio(turnId, pcmBuffer);
+            if (!simulMode) armConvoTurnWatchdog(CONVO_OUTPUT_STALL_TIMEOUT_MS);
+            // Muted output drops live playout rather than queuing into the ring
+            // buffer, while keeping cached PCM for manual replay button clicks.
+            if (audioPlayerNode && !outputMuted) {
+              audioPlayerNode.port.postMessage(pcmBuffer);
+              noteOutputAudioChunk(pcmBuffer.byteLength);
+            }
           }
         }
 
@@ -725,17 +931,14 @@ function connectWebsocket() {
           if (part.thought) continue;
           if (!serverMsg.partial && hasOutputTranscriptionInTurn) continue;
 
-          if (currentMessageId == null) {
-            currentMessageId = Math.random().toString(36).substring(7);
-            currentBubbleElement = createMessageBubble(part.text, false, true);
-            currentBubbleElement.id = currentMessageId;
-            messagesDiv.appendChild(currentBubbleElement);
-          } else {
-            const existingText = currentBubbleElement.querySelector(".bubble-text").textContent;
-            const cleanText = existingText.replace(/\.\.\.$/, '');
-            updateMessageBubble(currentBubbleElement, cleanText + part.text, true);
-          }
-          scrollToBottom();
+          const turnId = ensureActiveTurn();
+          const existingMsg = conversationStore.get(turnId);
+          const nextText = ((existingMsg && existingMsg.translatedText) || "") + part.text;
+          conversationStore.upsert(turnId, {
+            translatedText: applyDisplayMap(nextText),
+            status: "translating",
+          });
+          renderTurn(turnId);
         }
       }
     }
@@ -751,12 +954,11 @@ function connectWebsocket() {
 
   socket.onclose = function () {
     if (simulIdleTimer) { clearTimeout(simulIdleTimer); simulIdleTimer = null; }
+    clearConvoTimers();
     updateConnectionStatus("disconnected");
     overlayChannel.postMessage({ type: "disconnected" });
     startAudioButton.disabled = true;
     pttToggle.disabled = true;
-    if (connectingMsg) connectingMsg.remove();
-    connectingMsg = addSystemMessage("Connecting...");
     setTimeout(() => {
       if (websocket === socket) connectWebsocket();
     }, 5000);
@@ -881,8 +1083,7 @@ function reconnectWithNewLanguage({ preserveMessages = false } = {}) {
     websocket.close();
   }
   if (!preserveMessages) {
-    messagesDiv.innerHTML = '';
-    addSystemMessage(sessionDescription());
+    clearConversationFeed();
   }
   connectWebsocket();
 }
@@ -907,12 +1108,19 @@ function base64ToArray(base64) {
 // always comes down, with an error the user can act on.
 const AUDIO_START_WATCHDOG_MS = 15000;
 const AUDIO_WARMUP_MS = 3000;
+// Acoustic echo tail after the last 24kHz output PCM sample finishes playing
+// (covers Windows WASAPI/Bluetooth output buffer latency + room reverb).
+const PLAYOUT_ECHO_TAIL_MS = 700;
 
 function noteOutputAudioChunk(byteLength) {
   const durationMs = (byteLength / 2 / 24000) * 1000;
+  const hwLatencyMs = audioPlayerContext
+    ? ((audioPlayerContext.outputLatency || 0) + (audioPlayerContext.baseLatency || 0)) * 1000
+    : 0;
   const now = performance.now();
   const wasPlaying = now < playoutEndMs;
-  playoutEndMs = Math.max(now, playoutEndMs) + durationMs;
+  const startBase = wasPlaying ? playoutEndMs : now + hwLatencyMs;
+  playoutEndMs = Math.max(now, startBase) + durationMs;
   if (!wasPlaying) refreshSessionStatus();
   if (playoutDoneTimer) clearTimeout(playoutDoneTimer);
   playoutDoneTimer = setTimeout(() => {
@@ -955,12 +1163,6 @@ function startAudio() {
       return;
     }
     lastAudioError = "";
-    const { src, tgt } = getLanguageNames();
-    addSystemMessage(
-      simulMode
-        ? `Ready to translate into ${tgt}`
-        : `Ready to interpret between ${src} and ${tgt}`
-    );
     // Either way there is now playback to silence, so the speaker button
     // appears — push-to-talk already owns the microphone, but not the output.
     if (pttMode) {
@@ -1224,7 +1426,6 @@ startAudioButton.addEventListener("click", () => {
     micMuted = !micMuted;
     is_audio = !micMuted;
     updateAudioControls();
-    addSystemMessage(micMuted ? "Microphone muted" : "Microphone unmuted");
     refreshSessionStatus();
     return;
   }
@@ -1238,9 +1439,6 @@ startAudioButton.addEventListener("click", () => {
 // just stops hearing it.
 outputMuteButton.addEventListener("click", () => {
   setOutputMuted(!outputMuted);
-  addSystemMessage(
-    outputMuted ? "Translation audio muted" : "Translation audio unmuted"
-  );
 });
 
 // PTT toggle
@@ -1366,9 +1564,19 @@ document.addEventListener("keyup", (e) => {
 });
 
 function audioRecorderHandler(pcmData) {
-  if (websocket && websocket.readyState === WebSocket.OPEN && is_audio) {
-    websocket.send(pcmData);
+  if (!websocket || websocket.readyState !== WebSocket.OPEN || !is_audio) return;
+  const now = performance.now();
+  // Gate mic audio while translated speech is playing on the speaker so
+  // external/webcam mics cannot re-capture AI's own voice into an echo loop.
+  const livePlayoutActive =
+    !simulMode && !outputMuted && playoutEndMs > 0 && now < playoutEndMs + PLAYOUT_ECHO_TAIL_MS;
+  const replayActive = now < replayGuardUntilMs;
+  if (livePlayoutActive || replayActive) {
+    // Send silence frames so upstream VAD stays cleanly idle without stalling.
+    websocket.send(new ArrayBuffer(pcmData.byteLength));
+    return;
   }
+  websocket.send(pcmData);
 }
 
 /**
@@ -2333,6 +2541,7 @@ const micMonitor = new MicLevelMonitor(({ level, hardwareMuted, label }) => {
   if (mainMicMeterFill) {
     mainMicMeterFill.style.transform = `scaleX(${mainLevel.toFixed(3)})`;
   }
+  document.documentElement.style.setProperty("--mic-amp", mainLevel.toFixed(3));
 
   if (modalMicMeterFill && !audioOverlay.classList.contains("hidden")) {
     modalMicMeterFill.style.transform = `scaleX(${level.toFixed(3)})`;
@@ -2480,19 +2689,69 @@ function refreshSessionStatus() {
     targetName: tgt,
   });
 
+  const hideSessionBadge =
+    info.text === "Mic off — not listening" ||
+    info.text === "Ready — click Start to begin" ||
+    info.text.startsWith("Listening —");
+  sessionStateBadge.hidden = hideSessionBadge;
   sessionStateBadge.dataset.tone = info.tone;
-  sessionStateText.textContent = info.text;
+  sessionStateText.textContent = hideSessionBadge ? "" : info.text;
   updateActiveMicDisplay();
+  updateGeminiLivePhase();
+}
+
+function updateGeminiLivePhase() {
+  const isPlaying = Boolean(playingTurnId) || performance.now() < playoutEndMs;
+  const activeMsg = currentTurnId ? conversationStore.get(currentTurnId) : null;
+  let phase = "idle";
+  let label = "";
+
+  if (wsConnectionStatus === "disconnected") {
+    phase = "disconnected";
+    label = "Mất kết nối máy chủ";
+  } else if (isPlaying) {
+    phase = "playing";
+    label = "Đang phát bản dịch…";
+  } else if (activeMsg && activeMsg.status === "translating" && !activeMsg.translatedText) {
+    phase = "translating";
+    label = "Đang dịch…";
+  } else if (activeMsg && (activeMsg.status === "transcribing" || activeMsg.status === "translating")) {
+    if (activeMsg.speaker === "staff") {
+      phase = "staff-speaking";
+      label = "Nhân viên đang nói…";
+    } else if (activeMsg.speaker === "guest") {
+      phase = "guest-speaking";
+      label = "Khách hàng đang nói…";
+    } else {
+      phase = "listening";
+      label = "Đang lắng nghe…";
+    }
+  } else if (audioInitialized && is_audio && !micMuted && !hardwareMicMuted) {
+    phase = "listening";
+    label = "Đang lắng nghe…";
+  }
+
+  document.body.dataset.livePhase = phase;
+  if (liveActivityBar && liveActivityText) {
+    const show = phase !== "idle";
+    liveActivityBar.classList.toggle("hidden", !show);
+    if (show) liveActivityText.textContent = label;
+  }
+  if (reconnectBtn) {
+    reconnectBtn.classList.toggle("hidden", phase !== "disconnected");
+  }
 }
 
 async function openAudioModal() {
   audioOverlay.classList.remove("hidden");
   await populateAudioDevices();
+  syncAllSelects(audioOverlay);
   updateModelDisplay();
   updateSpeakerNote();
   await startModalMicPreview();
 }
 
+enhanceAllSelects(document);
 document.getElementById("openAudio").addEventListener("click", openAudioModal);
 if (micStatusPill) {
   micStatusPill.addEventListener("click", openAudioModal);

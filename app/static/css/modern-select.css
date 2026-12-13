@@ -1,0 +1,310 @@
+/* ==========================================================================
+   ModernSelect — ChatGPT-style Popover Dropdown System (Shared Host & Dual)
+   ========================================================================== */
+.ms-native-hidden {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip: rect(0 0 0 0) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+  pointer-events: none !important;
+}
+
+.ms-wrapper {
+  position: relative;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  flex: 1;
+}
+
+.ms-trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding: 0.58rem 0.82rem;
+  border-radius: 12px;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  color: #0f172a;
+  font-family: inherit;
+  font-size: 0.89rem;
+  font-weight: 500;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+  transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.ms-trigger:hover:not(:disabled) {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+  transform: none;
+  filter: none;
+}
+
+.ms-wrapper.is-open .ms-trigger,
+.ms-trigger:focus-visible {
+  outline: none;
+  border-color: #2563eb;
+  background: #ffffff;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+}
+
+.ms-trigger:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  background: #f8fafc;
+  box-shadow: none;
+}
+
+.ms-trigger-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ms-trigger-chevron {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #64748b;
+  transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), color 0.15s ease;
+}
+
+.ms-trigger-chevron svg {
+  width: 16px;
+  height: 16px;
+}
+
+.ms-wrapper.is-open .ms-trigger-chevron {
+  transform: rotate(180deg);
+  color: #2563eb;
+}
+
+/* Floating Popover Menu (ChatGPT-inspired) */
+.ms-popover {
+  position: fixed;
+  z-index: 10000;
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  border-radius: 16px;
+  border: 1px solid rgba(15, 23, 42, 0.09);
+  background: rgba(255, 255, 255, 0.98);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow:
+    0 14px 40px rgba(15, 23, 42, 0.14),
+    0 2px 10px rgba(15, 23, 42, 0.05);
+  opacity: 0;
+  transform: translateY(-4px) scale(0.985);
+  transform-origin: top center;
+  transition: opacity 0.14s ease, transform 0.16s cubic-bezier(0.16, 1, 0.3, 1);
+  outline: none;
+}
+
+.ms-popover.opens-up {
+  transform: translateY(4px) scale(0.985);
+  transform-origin: bottom center;
+}
+
+.ms-popover.is-visible {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+.ms-search-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.45rem 0.65rem;
+  margin-bottom: 5px;
+  border-radius: 10px;
+  background: #f1f5f9;
+  border: 1px solid transparent;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.ms-search-wrap:focus-within {
+  background: #ffffff;
+  border-color: rgba(37, 99, 235, 0.35);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.08);
+}
+
+.ms-search-wrap[hidden] {
+  display: none;
+}
+
+.ms-search-icon {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: #64748b;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ms-search-icon svg {
+  width: 15px;
+  height: 15px;
+}
+
+.ms-search-input {
+  flex: 1;
+  min-width: 0;
+  border: none !important;
+  outline: none !important;
+  background: transparent !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  font-family: inherit;
+  font-size: 0.85rem;
+  color: #0f172a;
+}
+
+.ms-search-input::placeholder {
+  color: #94a3b8;
+}
+
+.ms-list {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-right: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(100, 116, 139, 0.32) transparent;
+}
+
+.ms-list::-webkit-scrollbar {
+  width: 5px;
+  background: transparent;
+}
+
+.ms-list::-webkit-scrollbar-track,
+.ms-list::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.ms-list::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.ms-list::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.3);
+  border-radius: 999px;
+}
+
+.ms-list::-webkit-scrollbar-thumb:hover {
+  background: rgba(71, 85, 105, 0.52);
+}
+
+.ms-option {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding: 0.54rem 0.72rem;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: #0f172a;
+  font-family: inherit;
+  font-size: 0.87rem;
+  font-weight: 480;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: none;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.ms-option:hover:not(:disabled),
+.ms-option.is-focused:not(:disabled) {
+  background: #f1f5f9;
+  transform: none;
+  filter: none;
+}
+
+.ms-option.is-selected {
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-weight: 600;
+}
+
+.ms-option.is-selected:hover {
+  background: #dbeafe;
+}
+
+.ms-option-label {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 0.42rem;
+  flex-wrap: wrap;
+}
+
+.ms-option-primary {
+  overflow-wrap: anywhere;
+}
+
+.ms-option-secondary {
+  font-size: 0.78rem;
+  font-weight: 450;
+  color: #64748b;
+}
+
+.ms-option.is-selected .ms-option-secondary {
+  color: #3b82f6;
+}
+
+.ms-option-check {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #2563eb;
+}
+
+.ms-option-check svg {
+  width: 16px;
+  height: 16px;
+}
+
+.ms-empty {
+  padding: 1rem 0.75rem;
+  text-align: center;
+  font-size: 0.82rem;
+  color: #94a3b8;
+}
+
+.ms-empty[hidden] {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ms-popover,
+  .ms-trigger-chevron {
+    transition: none;
+  }
+}
