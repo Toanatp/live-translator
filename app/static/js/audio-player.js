@@ -34,18 +34,19 @@ export async function applySinkId(audioContext, prefs) {
 export async function playSpeakerTestChime(devicePrefs, activeContext = null) {
   const ownsContext = !activeContext;
   const ctx = activeContext || new AudioContext();
+  let sinkId = "";
   try {
+    if (ownsContext) {
+      sinkId = await applySinkId(ctx, devicePrefs);
+    }
     if (ctx.state === "suspended") {
       await ctx.resume();
-    }
-    if (ownsContext) {
-      await applySinkId(ctx, devicePrefs);
     }
 
     const now = ctx.currentTime;
     const notes = [
-      { freq: 440, start: 0.0, dur: 0.22, peak: 0.18 },
-      { freq: 659.25, start: 0.16, dur: 0.38, peak: 0.2 },
+      { freq: 440, start: 0.0, dur: 0.22, peak: 0.26 },
+      { freq: 659.25, start: 0.16, dur: 0.38, peak: 0.28 },
     ];
 
     for (const n of notes) {
@@ -76,7 +77,8 @@ export async function playSpeakerTestChime(devicePrefs, activeContext = null) {
       harmonic.stop(now + n.start + n.dur + 0.02);
     }
 
-    await new Promise((resolve) => setTimeout(resolve, 580));
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    return { sinkId, state: ctx.state };
   } finally {
     if (ownsContext) {
       await ctx.close().catch(() => {});
@@ -86,11 +88,12 @@ export async function playSpeakerTestChime(devicePrefs, activeContext = null) {
 
 export async function startAudioPlayerWorklet(devicePrefs) {
   const audioContext = new AudioContext({ sampleRate: 24000 });
-  // iOS Safari starts the context "suspended"; resume so playback is audible.
+  const sinkId = await applySinkId(audioContext, devicePrefs);
+  // iOS Safari (and some desktop contexts after setSinkId) can start suspended;
+  // resume so playback is audible.
   if (audioContext.state === "suspended") {
     await audioContext.resume();
   }
-  const sinkId = await applySinkId(audioContext, devicePrefs);
   const workletURL = new URL('./pcm-player-processor.js', import.meta.url);
   await audioContext.audioWorklet.addModule(workletURL);
 

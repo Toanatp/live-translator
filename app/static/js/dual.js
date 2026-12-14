@@ -54,7 +54,9 @@ if (!isHost) {
 }
 function guestLanguageName(code) {
   if (!code || code === "auto") return "Auto-detect";
-  return api?.languages?.[code] || api?.simulLanguages?.[code] || code;
+  const raw = api?.languages?.[code] || api?.simulLanguages?.[code] || code;
+  if (/\((Simplified|Traditional|Brazil|Portugal)\)$/i.test(raw)) return raw;
+  return raw.replace(/\s*\([^)]*\)\s*$/, "").trim() || raw;
 }
 function activeGuestLangCode() {
   return state.settings?.detected || state.settings?.guest || (isHost ? $("guest")?.value : "") || "en";
@@ -235,6 +237,9 @@ function syncState(next) {
   if (!isHost) {
     if (!state.active) flush();
     if (audio) for (const track of audio.stream.getTracks()) track.enabled = !!state.active;
+    if (Array.isArray(state.captions) && state.captions.length === 0 && captionItems.size > 0) {
+      clearCaptions();
+    }
     for (const item of state.captions || []) render(item);
     if (state.settings?.detected) {
       for (const id of captionItems.keys()) repaintDualTurn(id);

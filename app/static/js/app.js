@@ -21,7 +21,10 @@ import {
   playTurnAudio,
   formatTime,
 } from "./conversation-ui.js";
-import { enhanceAllSelects, syncAllSelects } from "./modern-select.js";
+import { enhanceAllSelects, enhanceSelect, syncAllSelects } from "./modern-select.js?v=20261214u";
+import { HistorySidebarController } from "./history-sidebar.js";
+import { AppearanceController } from "./appearance.js";
+import { GuestConnectController } from "./guest-connect.js";
 
 const userId = "demo-user";
 let sessionId = "demo-session-" + Math.random().toString(36).substring(7);
@@ -108,6 +111,10 @@ const scrollToBottomBtn = document.getElementById("scrollToBottomBtn");
 const liveActivityBar = document.getElementById("liveActivityBar");
 const liveActivityText = document.getElementById("liveActivityText");
 const reconnectBtn = document.getElementById("reconnectBtn");
+const outputMuteLabel = document.getElementById("outputMuteLabel");
+const outputMuteChip = document.getElementById("outputMuteChip");
+let historySidebar = null;
+let guestConnect = null;
 let replayGuardUntilMs = 0;
 let playingTurnId = null;
 let currentTurnId = null;
@@ -184,6 +191,13 @@ function normalizeLangSearch(str) {
   return (str || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 }
 
+const KEEP_LANG_VARIANT_RE = /\((Simplified|Traditional|Brazil|Portugal)\)$/i;
+function displayLanguageName(fullName) {
+  if (!fullName) return "";
+  if (KEEP_LANG_VARIANT_RE.test(fullName)) return fullName;
+  return fullName.replace(/\s*\([^)]*\)\s*$/, "").trim() || fullName;
+}
+
 // Custom dropdown logic (ChatGPT-style floating menu with inline search & checkmarks)
 function populateDropdown(hiddenInput, trigger, dropdown, selectedCode, languages, popular, allCodes) {
   dropdown.innerHTML = "";
@@ -209,7 +223,7 @@ function populateDropdown(hiddenInput, trigger, dropdown, selectedCode, language
     div.dataset.searchText = normalizeLangSearch(`${languages[code]} ${code}`);
 
     const labelSpan = document.createElement("span");
-    labelSpan.textContent = languages[code];
+    labelSpan.textContent = displayLanguageName(languages[code]);
     const checkSpan = document.createElement("span");
     checkSpan.className = "cs-check";
     if (isSel) checkSpan.innerHTML = LANG_CHECK_SVG;
@@ -219,7 +233,7 @@ function populateDropdown(hiddenInput, trigger, dropdown, selectedCode, language
       const previous = hiddenInput.value;
       hiddenInput.value = code;
       rememberLang(hiddenInput, code);
-      trigger.textContent = languages[code];
+      trigger.textContent = displayLanguageName(languages[code]);
       listWrap.querySelectorAll(".custom-select-option").forEach((o) => {
         o.classList.remove("selected");
         const c = o.querySelector(".cs-check");
@@ -256,11 +270,11 @@ function populateDropdown(hiddenInput, trigger, dropdown, selectedCode, language
 
   if (foundSelected) {
     hiddenInput.value = selectedCode;
-    trigger.textContent = languages[selectedCode];
+    trigger.textContent = displayLanguageName(languages[selectedCode]);
   } else if (popular.length > 0) {
     const fallback = popular[0];
     hiddenInput.value = fallback;
-    trigger.textContent = languages[fallback];
+    trigger.textContent = displayLanguageName(languages[fallback]);
     const first = listWrap.querySelector(".custom-select-option");
     if (first) {
       first.classList.add("selected");
@@ -591,6 +605,7 @@ function renderTurn(turnId) {
     messagesDiv.appendChild(el);
   }
   scroller.onNewContent();
+  if (guestConnect) guestConnect.publishTurn(msg);
 }
 
 function handleToggleTurnRole(turnId) {
@@ -600,6 +615,7 @@ function handleToggleTurnRole(turnId) {
   msg.speakerManual = true;
   renderTurn(turnId);
   refreshSessionStatus();
+  if (historySidebar) historySidebar.persistTurn(msg);
 }
 
 function handleReplayTurn(turnId) {
@@ -635,6 +651,7 @@ function clearConversationFeed() {
   turnElements.clear();
   messagesDiv.innerHTML = "";
   scroller.reset();
+  if (guestConnect) guestConnect.publishClear();
 }
 
 let convoPauseTimer = null;
@@ -675,6 +692,48 @@ function scheduleConvoTranslatingState(turnId) {
   }, CONVO_PAUSE_TO_TRANSLATING_MS);
 }
 
+function loadHistoricalConversation(conv, focusMessageId = null) {
+  finalizeTurn();
+  clearConversationFeed();
+  if (!conv || !Array.isArray(conv.messages)) return;
+  const staffLang = conv.sourceLang || getStaffLangCode();
+  const guestLang = conv.targetLang || getGuestLangCode();
+  for (const m of conv.messages) {
+    const id = m.id || m.turnId;
+    const stored = conversationStore.upsert(id, {
+      turnId: m.turnId || id,
+      speaker: m.speaker || "unknown",
+      speakerManual: Boolean(m.speakerManual),
+      originalText: m.originalText || "",
+      translatedText: m.translatedText || "",
+      sourceLanguage: m.sourceLanguage || staffLang,
+      targetLanguage: m.targetLanguage || guestLang,
+      timestamp: m.timestamp || Date.now(),
+      status: "completed",
+      isFinal: true,
+    });
+    const el = renderConversationMessage(null, stored, {
+      view: "host",
+      staffLangCode: staffLang,
+      guestLangCode: guestLang,
+      isPlaying: playingTurnId === id,
+      allowRoleToggle: conv.mode !== "simul",
+      onReplay: handleReplayTurn,
+      onToggleRole: handleToggleTurnRole,
+    });
+    turnElements.set(id, el);
+    messagesDiv.appendChild(el);
+  }
+  const focusedEl = focusMessageId ? turnElements.get(focusMessageId) : null;
+  if (focusedEl) {
+    focusedEl.scrollIntoView({ behavior: "smooth", block: "center" });
+    focusedEl.classList.add("is-search-highlight");
+    setTimeout(() => focusedEl.classList.remove("is-search-highlight"), 2200);
+  } else {
+    scroller.scrollToBottom(false);
+  }
+}
+
 function finalizeTurn() {
   clearConvoTimers();
   if (currentTurnId) {
@@ -683,6 +742,7 @@ function finalizeTurn() {
       msg.status = "completed";
       msg.isFinal = true;
       renderTurn(currentTurnId);
+      if (historySidebar) historySidebar.persistTurn(msg);
     }
   }
   currentTurnId = null;
@@ -735,12 +795,16 @@ function updateConnectionStatus(status) {
   const pill = document.getElementById("connectionStatusPill");
   if (status === "connected") {
     statusIndicator.classList.remove("disconnected", "connecting");
-    if (pill) pill.classList.remove("is-disconnected", "is-connecting");
-    statusText.textContent = "Sẵn sàng";
+    if (pill) {
+      pill.classList.remove("is-disconnected", "is-connecting");
+      pill.hidden = true;
+    }
+    statusText.textContent = "";
   } else if (status === "connecting") {
     statusIndicator.classList.remove("disconnected");
     statusIndicator.classList.add("connecting");
     if (pill) {
+      pill.hidden = false;
       pill.classList.remove("is-disconnected");
       pill.classList.add("is-connecting");
     }
@@ -749,6 +813,7 @@ function updateConnectionStatus(status) {
     statusIndicator.classList.add("disconnected");
     statusIndicator.classList.remove("connecting");
     if (pill) {
+      pill.hidden = false;
       pill.classList.add("is-disconnected");
       pill.classList.remove("is-connecting");
     }
@@ -757,13 +822,30 @@ function updateConnectionStatus(status) {
   refreshSessionStatus();
 }
 
+let activeToastEl = null;
+let activeToastTimer = null;
+
 function addSystemMessage(text) {
-  const messageDiv = document.createElement("div");
-  messageDiv.className = "system-message";
-  messageDiv.textContent = text;
-  messagesDiv.appendChild(messageDiv);
-  scroller.onNewContent();
-  return messageDiv;
+  if (!text) return null;
+  if (activeToastTimer) {
+    clearTimeout(activeToastTimer);
+    activeToastTimer = null;
+  }
+  if (!activeToastEl) {
+    activeToastEl = document.createElement("div");
+    activeToastEl.className = "stage-toast";
+    activeToastEl.setAttribute("role", "status");
+    activeToastEl.setAttribute("aria-live", "polite");
+    const stage = document.querySelector(".conversation-stage") || document.body;
+    stage.appendChild(activeToastEl);
+  }
+  activeToastEl.textContent = text;
+  activeToastEl.classList.add("is-visible");
+  activeToastTimer = setTimeout(() => {
+    activeToastTimer = null;
+    if (activeToastEl) activeToastEl.classList.remove("is-visible");
+  }, 2800);
+  return activeToastEl;
 }
 
 if (reconnectBtn) {
@@ -817,6 +899,7 @@ function connectWebsocket() {
       guestLangLocked = Boolean(next.locked);
       syncAutoDetectUi();
       refreshSessionStatus();
+      if (guestConnect) guestConnect.publishDetectedGuestLang(next.code);
       if (prevCode && prevCode !== next.code) {
         addSystemMessage(`Đã chuyển ngôn ngữ khách sang ${detectedGuestLang.name}`);
       }
@@ -999,7 +1082,8 @@ function syncAutoDetectUi() {
   const tgtTrigger = document.getElementById("targetLangTrigger");
   const srcIsAuto = !simulMode && sourceLangSelect.value === autoDetectCode;
   const tgtIsAuto = !simulMode && targetLangSelect.value === autoDetectCode;
-  guestActions.hidden = !(srcIsAuto || tgtIsAuto);
+  const showLock = Boolean((srcIsAuto || tgtIsAuto) && detectedGuestLang);
+  if (guestActions) guestActions.hidden = !showLock;
 
   if (srcTrigger) {
     if (srcIsAuto && detectedGuestLang) {
@@ -1046,21 +1130,22 @@ if (guestLangLockBtn) {
     syncAutoDetectUi();
     addSystemMessage(
       guestLangLocked
-        ? `Locked guest language to ${detectedGuestLang.name}`
-        : "Unlocked — following guest language automatically"
+        ? `Đã khóa ngôn ngữ khách: ${displayLanguageName(detectedGuestLang.name)}`
+        : "Đã mở khóa — tự động nhận diện ngôn ngữ khách"
     );
     reconnectWithNewLanguage({ preserveMessages: true });
   });
 }
 
-newGuestBtn.addEventListener("click", () => {
-  if (!isAutoConversation()) return;
-  detectedGuestLang = null;
-  guestLangLocked = false;
-  syncAutoDetectUi();
-  addSystemMessage("Ready for a new guest");
-  reconnectWithNewLanguage({ preserveMessages: true });
-});
+if (newGuestBtn) {
+  newGuestBtn.addEventListener("click", () => {
+    if (!isAutoConversation()) return;
+    detectedGuestLang = null;
+    guestLangLocked = false;
+    syncAutoDetectUi();
+    reconnectWithNewLanguage({ preserveMessages: true });
+  });
+}
 
 function reconnectWithNewLanguage({ preserveMessages = false } = {}) {
   sessionId = "demo-session-" + Math.random().toString(36).substring(7);
@@ -1084,7 +1169,9 @@ function reconnectWithNewLanguage({ preserveMessages = false } = {}) {
   }
   if (!preserveMessages) {
     clearConversationFeed();
+    if (historySidebar) historySidebar.resetToNewDraft();
   }
+  if (guestConnect) guestConnect.publishSettings();
   connectWebsocket();
 }
 
@@ -1158,7 +1245,6 @@ function startAudio() {
       lastAudioError = errMsg;
       updateAudioControls();
       startAudioButton.disabled = false;
-      addSystemMessage(`Could not start audio: ${errMsg}`);
       refreshSessionStatus();
       return;
     }
@@ -1247,11 +1333,11 @@ function updateGlossarySimulNote() {
   if (simulGlossaryModels.has(model)) {
     glossarySimulNote.classList.add("is-supported");
     glossarySimulNote.innerHTML =
-      `<strong>Simultaneous mode (<code>${model}</code>):</strong> Glossary terms steer both spoken translation and on-screen display replacements.`;
+      `<strong>Chế độ Dịch đuổi (Thông minh):</strong> Bảng thuật ngữ áp dụng cho cả giọng đọc lẫn chữ hiển thị.`;
   } else {
     glossarySimulNote.classList.remove("is-supported");
     glossarySimulNote.innerHTML =
-      `<strong>Simultaneous mode (<code>${model}</code>):</strong> This legacy model does not steer spoken translation with the glossary; only on-screen display replacements apply.`;
+      `<strong>Chế độ Dịch đuổi (Cơ bản):</strong> Chế độ này chỉ thay thế chữ hiển thị, chưa áp dụng thuật ngữ cho giọng đọc.`;
   }
 }
 
@@ -1271,6 +1357,7 @@ function applySimulUi() {
   updateModelBadges();
   syncVoiceSettings();
   syncAutoDetectUi();
+  if (historySidebar) historySidebar.syncMode(simulMode);
 }
 applySimulUi();
 
@@ -1390,7 +1477,8 @@ function syncSettingsMirrors() {
 }
 
 function updateAudioControls() {
-  outputMuteButton.textContent = outputMuted ? "Loa phát: Tắt" : "Loa phát: Bật";
+  if (outputMuteLabel) outputMuteLabel.textContent = outputMuted ? "Loa phát: Tắt" : "Loa phát: Bật";
+  if (outputMuteChip) outputMuteChip.textContent = outputMuted ? "Tắt" : "Bật";
   outputMuteButton.classList.toggle("muted", outputMuted);
   outputMuteButton.setAttribute("aria-pressed", String(outputMuted));
   outputMuteButton.title = outputMuted
@@ -2082,7 +2170,7 @@ function fillDeviceSelect(select, devices, noun, key) {
   select.innerHTML = "";
   const dflt = document.createElement("option");
   dflt.value = "";
-  dflt.textContent = "System Default";
+  dflt.textContent = "Mặc định hệ thống";
   select.appendChild(dflt);
 
   const preferred = pickPreferred(key, devices);
@@ -2133,7 +2221,6 @@ async function applyDevicePick(key, select, restart, noun) {
     await restart();
   } catch (err) {
     console.error(`Failed to switch ${noun}:`, err);
-    addSystemMessage(`Could not switch ${noun}.`);
   } finally {
     deviceSwitchInFlight = false;
   }
@@ -2145,6 +2232,7 @@ audioInputSelect.addEventListener("change", async () => {
     await startModalMicPreview();
   }
   updateActiveMicDisplay();
+  updateSpeakerNote();
 });
 
 audioOutputSelect.addEventListener("change", async () => {
@@ -2191,6 +2279,7 @@ async function restartPlayer() {
 }
 
 function closeAudioModal() {
+  stopVoicePreview();
   audioOverlay.classList.add("hidden");
   // Stop preview-only capture so the mic indicator light goes off when idle.
   if (!micStream) {
@@ -2217,17 +2306,23 @@ document.getElementById("closeAudio").addEventListener("click", closeAudioModal)
 const cancelAudioBtn = document.getElementById("cancelAudio");
 if (cancelAudioBtn) cancelAudioBtn.addEventListener("click", closeAudioModal);
 
-// Settings sidebar tabs (Audio / General / Models)
+function switchSettingsTab(tab) {
+  document.querySelectorAll("[data-settings-tab]").forEach((b) =>
+    b.classList.toggle("active", b.dataset.settingsTab === tab)
+  );
+  document.querySelectorAll("[data-settings-pane]").forEach((p) =>
+    p.classList.toggle("active", p.dataset.settingsPane === tab)
+  );
+  const contentEl = audioOverlay && audioOverlay.querySelector(".settings-content");
+  if (contentEl) contentEl.scrollTop = 0;
+  if (tab === "connect" && guestConnect) {
+    guestConnect.ensureReady();
+  }
+}
+
+// Settings sidebar tabs (Audio / General / Appearance / Connect / Models)
 document.querySelectorAll("[data-settings-tab]").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    const tab = btn.dataset.settingsTab;
-    document.querySelectorAll("[data-settings-tab]").forEach((b) =>
-      b.classList.toggle("active", b === btn)
-    );
-    document.querySelectorAll("[data-settings-pane]").forEach((p) =>
-      p.classList.toggle("active", p.dataset.settingsPane === tab)
-    );
-  });
+  btn.addEventListener("click", () => switchSettingsTab(btn.dataset.settingsTab));
 });
 
 if (modeCardContinuous) {
@@ -2315,11 +2410,11 @@ async function onDeviceChange() {
   try {
     if (swapIn) {
       await restartRecorder();
-      addSystemMessage(`Switched microphone to ${preferredIn.label || "preferred device"}`);
+      console.info(`Switched microphone to ${preferredIn.label || "preferred device"}`);
     }
     if (swapOut) {
       await restartPlayer();
-      addSystemMessage(`Switched speaker to ${preferredOut.label || "preferred device"}`);
+      console.info(`Switched speaker to ${preferredOut.label || "preferred device"}`);
     }
   } catch (err) {
     console.error("Failed to switch audio device:", err);
@@ -2374,8 +2469,8 @@ function syncVoiceSettings() {
   voiceModeSelect.disabled = !supportsMatch;
   voiceModeSelect.value = matchSpeaker ? "match" : "preset";
   document.getElementById("voiceModeHint").textContent = supportsMatch
-    ? "Match speaker follows the pitch, pacing, and tone of the incoming voice."
-    : "Speaker matching is available in Simul with Gemini 4 Live Translate.";
+    ? "Tự điều chỉnh cao độ, nhịp điệu và sắc thái theo giọng người đang nói."
+    : "Tính năng nhại giọng khả dụng ở chế độ Dịch đuổi (Simul · Thông minh).";
   document.getElementById("presetVoiceSetting").hidden = matchSpeaker;
   voiceSelect.disabled = matchSpeaker;
   translationStyleSelect.disabled = !supportsStyle;
@@ -2430,7 +2525,7 @@ function populateModelSelect(select, models, defaultModel, storageKey) {
   for (const [id, desc] of Object.entries(models)) {
     const opt = document.createElement("option");
     opt.value = id;
-    opt.textContent = desc ? `${id} — ${desc}` : id;
+    opt.textContent = desc || id;
     if (id === chosen) opt.selected = true;
     select.appendChild(opt);
   }
@@ -2551,19 +2646,19 @@ const micMonitor = new MicLevelMonitor(({ level, hardwareMuted, label }) => {
     if (previewMicError) {
       setModalMicHint(previewMicError, "error");
     } else if (hardwareMuted) {
-      setModalMicHint("Microphone is muted by Windows or headset hardware switch", "warn");
+      setModalMicHint("Micro đang bị tắt tiếng bởi Windows hoặc nút cứng trên tai nghe", "warn");
     } else if (level > 0.1) {
       setModalMicHint(
         micRunning && micMuted
-          ? "Signal detected (currently Mic off on main bar)"
-          : "Microphone signal good",
+          ? "Đã nhận tín hiệu (hiện đang tắt mic ở thanh chính)"
+          : "Tín hiệu micro tốt",
         "ok"
       );
     } else {
       setModalMicHint(
         micRunning && micMuted
-          ? "Speak to test (currently Mic off on main bar)"
-          : "Speak to test microphone",
+          ? "Nói để kiểm tra (hiện đang tắt mic ở thanh chính)"
+          : "Nói vào micro để kiểm tra mức âm",
         ""
       );
     }
@@ -2591,7 +2686,7 @@ async function startModalMicPreview() {
     return;
   }
   previewMicError = "";
-  setModalMicHint("Opening microphone preview…", "");
+  setModalMicHint("Đang mở kiểm tra micro…", "");
   try {
     const previewStream = await getMicStream(getPriority(AUDIO_INPUT_KEY));
     if (audioOverlay.classList.contains("hidden") || micStream) {
@@ -2599,11 +2694,12 @@ async function startModalMicPreview() {
       return;
     }
     micMonitor.attach(previewStream, null, { ownsStream: true });
+    updateSpeakerNote();
   } catch (err) {
     previewMicError =
       err && err.name === "NotAllowedError"
-        ? "Microphone permission denied — allow access in browser settings"
-        : "Could not access selected microphone";
+        ? "Chưa cấp quyền micro — hãy cho phép truy cập trong cài đặt trình duyệt"
+        : "Không thể truy cập micro đã chọn";
     setModalMicHint(previewMicError, "error");
   }
 }
@@ -2615,13 +2711,9 @@ function updateSpeakerNote(transientText = "", kind = "") {
     speakerStatusNote.className = "audio-subnote" + (kind ? ` ${kind}` : "");
     return;
   }
-  if (audioOutputSelect && audioOutputSelect.value) {
+  if (outputMuted) {
     speakerStatusNote.textContent =
-      "Non-default speaker disables browser echo cancellation — headphones recommended.";
-    speakerStatusNote.className = "audio-subnote warn";
-  } else if (outputMuted) {
-    speakerStatusNote.textContent =
-      "Translation audio is currently Sound off on the main bar.";
+      "Âm thanh dịch hiện đang tắt loa ở menu tiện ích.";
     speakerStatusNote.className = "audio-subnote";
   } else {
     speakerStatusNote.textContent = "";
@@ -2638,23 +2730,29 @@ if (testSpeakerBtn) {
     }
     testSpeakerBtn.disabled = true;
     testSpeakerBtn.classList.add("is-playing");
-    testSpeakerBtn.textContent = "Playing…";
-    updateSpeakerNote("Playing test chime…", "ok");
+    testSpeakerBtn.textContent = "Đang phát…";
+    updateSpeakerNote("Đang phát âm báo kiểm tra…", "ok");
     try {
-      await playSpeakerTestChime(getPriority(AUDIO_OUTPUT_KEY), audioPlayerContext);
+      const selectedOutId = audioOutputSelect ? audioOutputSelect.value : "";
+      const targetPrefs = selectedOutId
+        ? [{ id: selectedOutId, label: selectedLabel(audioOutputSelect) }]
+        : [];
+      // Always use a dedicated short-lived AudioContext so setSinkId targets the
+      // exact speaker currently selected in the dropdown (even mid-session).
+      await playSpeakerTestChime(targetPrefs, null);
       updateSpeakerNote(
         outputMuted
-          ? "Test chime played (Sound off is active on main bar)"
-          : "Test chime played",
+          ? "Đã phát âm báo kiểm tra (lưu ý: loa dịch đang tắt ở menu tiện ích)"
+          : "Đã phát âm báo kiểm tra",
         "ok"
       );
     } catch (err) {
       console.error("Speaker test failed:", err);
-      updateSpeakerNote("Could not play test sound on this speaker", "error");
+      updateSpeakerNote("Không thể phát âm báo trên loa này", "error");
     } finally {
       testSpeakerBtn.disabled = false;
       testSpeakerBtn.classList.remove("is-playing");
-      testSpeakerBtn.textContent = "Test";
+      testSpeakerBtn.textContent = "Phát thử";
       speakerFeedbackTimer = setTimeout(() => {
         speakerFeedbackTimer = null;
         updateSpeakerNote();
@@ -2742,7 +2840,8 @@ function updateGeminiLivePhase() {
   }
 }
 
-async function openAudioModal() {
+async function openAudioModal(initialTab = null) {
+  if (initialTab) switchSettingsTab(initialTab);
   audioOverlay.classList.remove("hidden");
   await populateAudioDevices();
   syncAllSelects(audioOverlay);
@@ -2752,9 +2851,162 @@ async function openAudioModal() {
 }
 
 enhanceAllSelects(document);
-document.getElementById("openAudio").addEventListener("click", openAudioModal);
+
+// Voice TTS Vietnamese preview player inside the Giọng đọc (TTS) dropdown
+let voicePreviewAudio = null;
+let voicePreviewState = { voice: null, status: "idle" };
+let voicePreviewSeq = 0;
+const voiceModernSelect = voiceSelect ? enhanceSelect(voiceSelect) : null;
+
+function stopVoicePreview() {
+  voicePreviewSeq += 1;
+  if (voicePreviewAudio) {
+    try {
+      voicePreviewAudio.pause();
+      voicePreviewAudio.currentTime = 0;
+      voicePreviewAudio.src = "";
+    } catch {
+      // ignore teardown errors
+    }
+    voicePreviewAudio = null;
+  }
+  if (voicePreviewState.status !== "idle" || voicePreviewState.voice !== null) {
+    voicePreviewState = { voice: null, status: "idle" };
+    if (voiceModernSelect) voiceModernSelect.refreshPreviewStates();
+  }
+}
+
+async function toggleVoicePreview(voiceName) {
+  if (!voiceName) return;
+  if (
+    voicePreviewState.voice === voiceName &&
+    (voicePreviewState.status === "playing" || voicePreviewState.status === "loading")
+  ) {
+    stopVoicePreview();
+    return;
+  }
+
+  stopVoicePreview();
+  const seq = voicePreviewSeq;
+  voicePreviewState = { voice: voiceName, status: "loading" };
+  if (voiceModernSelect) voiceModernSelect.refreshPreviewStates();
+
+  const audio = new Audio(`/api/voice-preview/${encodeURIComponent(voiceName)}`);
+  audio.preload = "auto";
+  voicePreviewAudio = audio;
+
+  audio.addEventListener("playing", () => {
+    if (seq !== voicePreviewSeq) return;
+    voicePreviewState = { voice: voiceName, status: "playing" };
+    if (voiceModernSelect) voiceModernSelect.refreshPreviewStates();
+  });
+  audio.addEventListener("ended", () => {
+    if (seq !== voicePreviewSeq) return;
+    stopVoicePreview();
+  });
+  audio.addEventListener("error", () => {
+    if (seq !== voicePreviewSeq) return;
+    stopVoicePreview();
+  });
+
+  try {
+    if (typeof audio.setSinkId === "function" && audioOutputSelect) {
+      const sinkId = audioOutputSelect.value || "";
+      await audio.setSinkId(sinkId).catch(() => {});
+    }
+    if (seq !== voicePreviewSeq) return;
+    await audio.play();
+  } catch (err) {
+    if (seq === voicePreviewSeq) {
+      console.warn("Voice preview playback failed:", voiceName, err);
+      stopVoicePreview();
+    }
+  }
+}
+
+if (voiceModernSelect) {
+  voiceModernSelect.setPreviewController({
+    getState: (value) =>
+      voicePreviewState.voice === value ? voicePreviewState.status : "idle",
+    onToggle: (value) => {
+      toggleVoicePreview(value);
+    },
+    onClose: () => {
+      stopVoicePreview();
+    },
+  });
+}
+
+const appearanceController = new AppearanceController();
+guestConnect = new GuestConnectController({
+  getSettings: () => ({
+    staff: getStaffLangCode(),
+    guest: getGuestLangCode(),
+    mode: simulMode ? "simul" : "conversation",
+    detected: detectedGuestLang ? detectedGuestLang.code : undefined,
+  }),
+  onGuestAudio: (pcmData) => {
+    if (websocket && websocket.readyState === WebSocket.OPEN && is_audio) {
+      websocket.send(pcmData);
+    }
+  },
+});
+
+// Live sidebar search filter inside the ChatGPT-style Settings modal
+const settingsSearchInput = document.getElementById("settingsSearchInput");
+if (settingsSearchInput) {
+  settingsSearchInput.addEventListener("input", () => {
+    const q = settingsSearchInput.value
+      .trim()
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/đ/g, "d");
+    const items = Array.from(document.querySelectorAll(".settings-nav-item"));
+    let firstVisible = null;
+    for (const item of items) {
+      const hay = (item.textContent + " " + (item.dataset.keywords || ""))
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/đ/g, "d");
+      const match = !q || hay.includes(q);
+      item.classList.toggle("hidden-by-search", !match);
+      if (match && !firstVisible) firstVisible = item;
+    }
+    if (q && firstVisible && !firstVisible.classList.contains("active")) {
+      firstVisible.click();
+    }
+  });
+}
+
+historySidebar = new HistorySidebarController({
+  onModeChange: (nextSimul) => {
+    if (simulToggle.checked === nextSimul) return;
+    simulToggle.checked = nextSimul;
+    simulToggle.dispatchEvent(new Event("change"));
+  },
+  onNewConversation: () => {
+    reconnectWithNewLanguage({ preserveMessages: false });
+  },
+  onLoadConversation: (conv, focusMessageId) => {
+    loadHistoricalConversation(conv, focusMessageId);
+  },
+  getSessionMeta: () => ({
+    mode: simulMode ? "simul" : "conversation",
+    sourceLang: sourceLangSelect.value || "vi",
+    targetLang: targetLangSelect.value || "en",
+  }),
+});
+historySidebar.syncMode(simulMode);
+historySidebar.refreshList();
+document.getElementById("openAudio").addEventListener("click", () => openAudioModal());
+const openDualBtn = document.getElementById("openDual");
+if (openDualBtn) {
+  openDualBtn.addEventListener("click", () => openAudioModal("connect"));
+}
 if (micStatusPill) {
-  micStatusPill.addEventListener("click", openAudioModal);
+  micStatusPill.addEventListener("click", () => openAudioModal("audio"));
 }
 
 refreshSessionStatus();

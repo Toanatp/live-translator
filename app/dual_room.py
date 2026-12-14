@@ -151,9 +151,12 @@ async def dual_socket(ws: WebSocket, room_id: str):
                             room.active = False
                         await broadcast(room, room.snapshot())
                     continue
-                if kind == "settings" and isinstance(event.get("settings"), dict) and not room.active:
+                if kind == "settings" and isinstance(event.get("settings"), dict):
                     data = event["settings"]
-                    room.settings = {k: str(data[k])[:160] for k in ("staff", "guest", "mode", "model", "voice", "output") if k in data}
+                    prev_detected = room.settings.get("detected")
+                    room.settings = {k: str(data[k])[:160] for k in ("staff", "guest", "mode", "model", "voice", "output", "detected") if k in data}
+                    if prev_detected and "detected" not in data and room.settings.get("guest") == "auto":
+                        room.settings["detected"] = prev_detected
                     await broadcast(room, room.snapshot())
                 elif kind == "start":
                     room.active = room.ready and "guest" in room.sockets
@@ -163,16 +166,24 @@ async def dual_socket(ws: WebSocket, room_id: str):
                 elif kind == "stop":
                     room.active = False
                     await broadcast(room, room.snapshot())
-                elif kind == "detected" and room.active:
+                elif kind == "detected":
                     room.settings["detected"] = str(event.get("language", ""))[:80]
                     await broadcast(room, room.snapshot())
-                elif kind == "caption" and room.active:
+                elif kind == "clearCaptions":
+                    room.captions.clear()
+                    await broadcast(room, room.snapshot())
+                elif kind == "caption" and (room.active or "guest" in room.sockets):
                     item = event.get("item")
                     if not isinstance(item, dict) or item.get("role") not in ("host", "guest"):
                         continue
-                    clean = {"id": str(item.get("id", ""))[:80], "role": item["role"],
-                             "input": str(item.get("input", ""))[:4000],
-                             "output": str(item.get("output", ""))[:4000]}
+                    clean = {
+                        "id": str(item.get("id", ""))[:80],
+                        "role": item["role"],
+                        "input": str(item.get("input", ""))[:4000],
+                        "output": str(item.get("output", ""))[:4000],
+                        "timestamp": int(item["timestamp"]) if isinstance(item.get("timestamp"), (int, float)) else int(time.time() * 1000),
+                        "status": str(item.get("status", "completed"))[:24],
+                    }
                     if not clean["id"]:
                         continue
                     for index, old in enumerate(room.captions):

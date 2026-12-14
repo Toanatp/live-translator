@@ -7,7 +7,11 @@ import logging
 import os
 import sys
 import unicodedata
+import io
+import shutil
+import subprocess
 import warnings
+import wave
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -190,9 +194,12 @@ warnings.filterwarnings("ignore", category=UserWarning, module="pydantic")
 app = FastAPI()
 if __package__:
     from .dual_room import router as dual_router
+    from .history_db import router as history_router
 else:
     from dual_room import router as dual_router
+    from history_db import router as history_router
 app.include_router(dual_router)
+app.include_router(history_router)
 
 static_dir = Path(__file__).parent / "static"
 app.mount("/static", StaticFiles(directory=static_dir), name="static")
@@ -302,6 +309,172 @@ async def get_languages():
         "autoDetectCode": AUTO_LANG_CODE,
         "autoDetectLabel": AUTO_LANG_LABEL,
     }
+
+
+VOICE_PREVIEW_DIR = Path(__file__).parent / "static" / "audio" / "voices"
+VOICE_PREVIEW_MODEL = os.getenv("VOICE_PREVIEW_MODEL", "gemini-2.5-flash-preview-tts")
+VOICE_PREVIEW_TEXT = (
+    "Xin chào, đây là giọng đọc mẫu của Live Translator. "
+    "Tôi có thể giúp gì cho bạn hôm nay?"
+)
+_voice_preview_locks: dict[str, asyncio.Lock] = {}
+
+
+def _encode_pcm_to_preview_file(pcm_bytes: bytes, voice: str) -> Path:
+    """Save 24kHz 16-bit mono PCM as a compact MP3 (or WAV fallback)."""
+    VOICE_PREVIEW_DIR.mkdir(parents=True, exist_ok=True)
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if ffmpeg_bin:
+        target = VOICE_PREVIEW_DIR / f"{voice}.mp3"
+        tmp = VOICE_PREVIEW_DIR / f".{voice}.mp3.tmp"
+        proc = subprocess.run(
+            [
+                ffmpeg_bin,
+                "-y",
+                "-f",
+                "s16le",
+                "-ar",
+                "24000",
+                "-ac",
+                "1",
+                "-i",
+                "pipe:0",
+                "-codec:a",
+                "libmp3lame",
+                "-b:a",
+                "64k",
+                "-f",
+                "mp3",
+                str(tmp),
+            ],
+            input=pcm_bytes,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        if proc.returncode == 0 and tmp.exists() and tmp.stat().st_size > 1000:
+            tmp.replace(target)
+            return target
+        tmp.unlink(missing_ok=True)
+
+    target = VOICE_PREVIEW_DIR / f"{voice}.wav"
+    tmp = VOICE_PREVIEW_DIR / f".{voice}.wav.tmp"
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(24000)
+        wf.writeframes(pcm_bytes)
+    tmp.write_bytes(buf.getvalue())
+    tmp.replace(target)
+    return target
+
+
+def _find_cached_voice_preview(voice: str) -> tuple[Path, str] | None:
+    mp3 = VOICE_PREVIEW_DIR / f"{voice}.mp3"
+    if mp3.exists() and mp3.stat().st_size > 1000:
+        return mp3, "audio/mpeg"
+    wav = VOICE_PREVIEW_DIR / f"{voice}.wav"
+    if wav.exists() and wav.stat().st_size > 1000:
+        return wav, "audio/wav"
+    return None
+
+
+async def _generate_voice_preview_pcm(canonical: str) -> bytes:
+    """Generate a short Vietnamese voice preview using the Live API's native prebuilt voice."""
+    config = types.LiveConnectConfig(
+        response_modalities=[types.Modality.AUDIO],
+        speech_config=types.SpeechConfig(
+            voice_config=types.VoiceConfig(
+                prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=canonical)
+            )
+        ),
+        system_instruction=types.Content(
+            parts=[
+                types.Part(
+                    text=(
+                        "Bạn là hệ thống đọc mẫu giọng nói tiếng Việt. "
+                        "Chỉ đọc lại chính xác, tự nhiên, rõ ràng câu tiếng Việt người dùng gửi, "
+                        "không thêm lời mở đầu hay giải thích."
+                    )
+                )
+            ]
+        ),
+    )
+    pcm_chunks: list[bytes] = []
+    async with client.aio.live.connect(model=MODEL, config=config) as session:
+        await session.send_client_content(
+            turns=types.Content(
+                role="user",
+                parts=[types.Part(text=VOICE_PREVIEW_TEXT)],
+            ),
+            turn_complete=True,
+        )
+        async for msg in session.receive():
+            sc = getattr(msg, "server_content", None)
+            if not sc:
+                continue
+            mt = getattr(sc, "model_turn", None)
+            if mt and getattr(mt, "parts", None):
+                for part in mt.parts:
+                    inline = getattr(part, "inline_data", None)
+                    if inline and getattr(inline, "data", None):
+                        data = inline.data
+                        if isinstance(data, str):
+                            data = base64.b64decode(data)
+                        pcm_chunks.append(data)
+            if getattr(sc, "turn_complete", False):
+                break
+    return b"".join(pcm_chunks)
+
+
+@app.get("/api/voice-preview/{voice}")
+async def get_voice_preview(voice: str):
+    """Return a cached (or freshly generated) Vietnamese audio preview for a Gemini voice."""
+    canonical = next((v for v in VOICES if v.lower() == voice.strip().lower()), None)
+    if not canonical:
+        raise HTTPException(404, f"Unknown voice: {voice}")
+
+    cached = _find_cached_voice_preview(canonical)
+    if cached:
+        path, media_type = cached
+        return FileResponse(
+            path,
+            media_type=media_type,
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
+
+    lock = _voice_preview_locks.setdefault(canonical, asyncio.Lock())
+    async with lock:
+        cached = _find_cached_voice_preview(canonical)
+        if cached:
+            path, media_type = cached
+            return FileResponse(
+                path,
+                media_type=media_type,
+                headers={"Cache-Control": "public, max-age=86400"},
+            )
+        try:
+            pcm_bytes = await asyncio.wait_for(
+                _generate_voice_preview_pcm(canonical),
+                timeout=35,
+            )
+        except asyncio.TimeoutError:
+            raise HTTPException(504, "Voice preview generation timed out.") from None
+        except Exception as exc:
+            logger.warning("Voice preview generation failed for %s: %s", canonical, exc)
+            raise HTTPException(502, f"Could not generate preview for {canonical}.") from None
+
+        if len(pcm_bytes) < 1000:
+            raise HTTPException(502, f"Empty audio returned for {canonical}.")
+
+        out_path = await asyncio.to_thread(_encode_pcm_to_preview_file, pcm_bytes, canonical)
+        media_type = "audio/mpeg" if out_path.suffix == ".mp3" else "audio/wav"
+        return FileResponse(
+            out_path,
+            media_type=media_type,
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
 
 
 @app.get("/api/glossary/defaults")

@@ -17,6 +17,12 @@ const CHECK_SVG =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>';
 const SEARCH_SVG =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>';
+const PLAY_SVG =
+  '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.14v13.72a1 1 0 0 0 1.53.85l11.02-6.86a1 1 0 0 0 0-1.7L9.53 4.29A1 1 0 0 0 8 5.14Z"/></svg>';
+const PAUSE_SVG =
+  '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1.2"/><rect x="14" y="5" width="4" height="14" rx="1.2"/></svg>';
+const SPINNER_SVG =
+  '<svg class="ms-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.22-8.56"/></svg>';
 
 const SEARCH_THRESHOLD = 8;
 const enhancedMap = new WeakMap();
@@ -49,6 +55,7 @@ class ModernSelect {
     this.isOpen = false;
     this.focusedIndex = -1;
     this.visibleOptions = [];
+    this.previewController = options.previewController || null;
 
     this._buildDom();
     this._bindEvents();
@@ -280,6 +287,9 @@ class ModernSelect {
     this.trigger.setAttribute("aria-expanded", "false");
     this.popover.classList.remove("is-visible");
     if (this.popover.parentNode) this.popover.parentNode.removeChild(this.popover);
+    if (this.previewController && typeof this.previewController.onClose === "function") {
+      this.previewController.onClose();
+    }
     if (this._onOutside) document.removeEventListener("mousedown", this._onOutside, true);
     if (this._onReposition) {
       window.removeEventListener("resize", this._onReposition);
@@ -293,7 +303,12 @@ class ModernSelect {
     const vh = window.innerHeight;
     const margin = 10;
     const gap = 6;
-    const desiredWidth = Math.min(Math.max(rect.width, 220), vw - margin * 2);
+    const maxLabelLen = Array.from(this.select.options).reduce(
+      (max, opt) => Math.max(max, (opt.textContent || "").trim().length),
+      0
+    );
+    const minNeededWidth = maxLabelLen > 28 ? Math.min(400, maxLabelLen * 8 + 48) : 220;
+    const desiredWidth = Math.min(Math.max(rect.width, minNeededWidth), vw - margin * 2);
 
     let left = rect.left;
     if (left + desiredWidth > vw - margin) {
@@ -338,12 +353,12 @@ class ModernSelect {
       const isSelected = opt.value === currentValue;
       if (isSelected) this.focusedIndex = idx;
 
-      const btn = document.createElement("button");
-      btn.type = "button";
+      const btn = document.createElement("div");
       btn.className = "ms-option" + (isSelected ? " is-selected" : "");
       btn.setAttribute("role", "option");
       btn.setAttribute("aria-selected", String(isSelected));
-      if (opt.disabled) btn.disabled = true;
+      btn.tabIndex = opt.disabled ? -1 : 0;
+      if (opt.disabled) btn.setAttribute("aria-disabled", "true");
 
       const { primary, secondary } = splitLabel(text);
       const textWrap = document.createElement("span");
@@ -359,13 +374,34 @@ class ModernSelect {
         textWrap.appendChild(subSpan);
       }
 
+      const actionsWrap = document.createElement("span");
+      actionsWrap.className = "ms-option-actions";
+
+      if (this.previewController) {
+        const previewBtn = document.createElement("button");
+        previewBtn.type = "button";
+        previewBtn.className = "ms-preview-btn";
+        previewBtn.dataset.previewValue = opt.value;
+        this._paintPreviewBtn(previewBtn, opt.value);
+        previewBtn.addEventListener("mousedown", (e) => {
+          e.stopPropagation();
+        });
+        previewBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          e.preventDefault();
+          this.previewController.onToggle(opt.value);
+        });
+        actionsWrap.appendChild(previewBtn);
+      }
+
       const check = document.createElement("span");
       check.className = "ms-option-check";
       check.setAttribute("aria-hidden", "true");
       if (isSelected) check.innerHTML = CHECK_SVG;
+      actionsWrap.appendChild(check);
 
       btn.appendChild(textWrap);
-      btn.appendChild(check);
+      btn.appendChild(actionsWrap);
 
       btn.addEventListener("click", () => {
         if (!opt.disabled) this._choose(opt.value);
@@ -375,6 +411,39 @@ class ModernSelect {
     });
 
     this.emptyEl.hidden = this.visibleOptions.length > 0;
+  }
+
+  _paintPreviewBtn(previewBtn, value) {
+    const state = this.previewController ? this.previewController.getState(value) : "idle";
+    previewBtn.classList.toggle("is-playing", state === "playing");
+    previewBtn.classList.toggle("is-loading", state === "loading");
+    if (state === "playing") {
+      previewBtn.innerHTML = PAUSE_SVG;
+      previewBtn.title = "Tạm dừng nghe thử";
+      previewBtn.setAttribute("aria-label", `Tạm dừng giọng ${value}`);
+    } else if (state === "loading") {
+      previewBtn.innerHTML = SPINNER_SVG;
+      previewBtn.title = "Đang tải giọng mẫu…";
+      previewBtn.setAttribute("aria-label", `Đang tải giọng ${value}`);
+    } else {
+      previewBtn.innerHTML = PLAY_SVG;
+      previewBtn.title = "Nghe thử giọng mẫu tiếng Việt";
+      previewBtn.setAttribute("aria-label", `Nghe thử giọng ${value}`);
+    }
+  }
+
+  setPreviewController(controller) {
+    this.previewController = controller;
+    if (this.isOpen) {
+      this._renderOptions(this.searchInput.value);
+    }
+  }
+
+  refreshPreviewStates() {
+    if (!this.isOpen || !this.previewController) return;
+    for (const btn of this.listEl.querySelectorAll(".ms-preview-btn")) {
+      this._paintPreviewBtn(btn, btn.dataset.previewValue || "");
+    }
   }
 
   _choose(value) {

@@ -159,18 +159,18 @@ SIMUL_MODEL = os.getenv("DEMO_SIMUL_MODEL", "gemini-4-live-translate")
 # from a client are rejected and fall back to the server default so an invalid
 # string cannot wedge session_loop in an endless reconnect loop.
 AGENT_MODELS: dict[str, str] = {
-    "gemini-3.1-flash-live-preview": "Fast & low latency (Default)",
-    "gemini-4-live": "Gemini 4 — higher accuracy",
+    "gemini-3.1-flash-live-preview": "Nhanh — Phản hồi tức thì (Mặc định)",
+    "gemini-4-live": "Chuẩn xác — Hiểu ngữ cảnh sâu",
 }
 if MODEL not in AGENT_MODELS:
-    AGENT_MODELS = {MODEL: "Configured default", **AGENT_MODELS}
+    AGENT_MODELS = {MODEL: "Mặc định hệ thống", **AGENT_MODELS}
 
 SIMUL_MODELS: dict[str, str] = {
-    "gemini-4-live-translate": "Gemini 4 — glossary & noise filter (Default)",
-    "gemini-3.5-live-translate-preview": "Gemini 3.5 Preview — legacy (no glossary)",
+    "gemini-4-live-translate": "Thông minh — Lọc ồn & thuật ngữ (Mặc định)",
+    "gemini-3.5-live-translate-preview": "Cơ bản — Bản cũ (không thuật ngữ)",
 }
 if SIMUL_MODEL not in SIMUL_MODELS:
-    SIMUL_MODELS = {SIMUL_MODEL: "Configured default", **SIMUL_MODELS}
+    SIMUL_MODELS = {SIMUL_MODEL: "Mặc định hệ thống", **SIMUL_MODELS}
 
 # Legacy Simul models that do not accept system_instruction in LiveConnectConfig.
 _SIMUL_NO_SYS_INSTRUCTION = {"gemini-3.5-live-translate-preview"}

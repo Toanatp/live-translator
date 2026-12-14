@@ -169,10 +169,11 @@
   border: none !important;
   outline: none !important;
   background: transparent !important;
-  padding: 0 !important;
+  padding: 2px 0 !important;
   margin: 0 !important;
   font-family: inherit;
-  font-size: 0.85rem;
+  font-size: 0.86rem;
+  line-height: 1.5;
   color: #0f172a;
 }
 
@@ -276,6 +277,70 @@
   color: #3b82f6;
 }
 
+.ms-option-actions {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ms-preview-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  background: rgba(15, 23, 42, 0.04);
+  color: #475569;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  flex: none;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease, transform 0.12s ease;
+}
+
+.ms-preview-btn svg {
+  width: 13px;
+  height: 13px;
+}
+
+.ms-preview-btn:hover {
+  background: rgba(37, 99, 235, 0.12);
+  border-color: rgba(37, 99, 235, 0.25);
+  color: #2563eb;
+  transform: scale(1.04);
+}
+
+.ms-preview-btn.is-playing {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #ffffff;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.18);
+}
+
+.ms-preview-btn.is-playing:hover {
+  background: #1d4ed8;
+  border-color: #1d4ed8;
+  color: #ffffff;
+}
+
+.ms-preview-btn.is-loading {
+  color: #2563eb;
+  border-color: rgba(37, 99, 235, 0.22);
+  background: rgba(37, 99, 235, 0.08);
+}
+
+.ms-spin {
+  animation: msSpin 0.8s linear infinite;
+}
+
+@keyframes msSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .ms-option-check {
   flex: none;
   width: 16px;
@@ -307,4 +372,82 @@
   .ms-trigger-chevron {
     transition: none;
   }
+}
+
+
+/* Dark Mode tokens for ModernSelect */
+html[data-theme="dark"] .ms-trigger {
+  background: #1f222c;
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #ececec;
+}
+
+html[data-theme="dark"] .ms-trigger:hover:not(:disabled) {
+  background: #262a36;
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+html[data-theme="dark"] .ms-wrapper.is-open .ms-trigger,
+html[data-theme="dark"] .ms-trigger:focus-visible {
+  background: #232734;
+  border-color: var(--primary, #3b82f6);
+}
+
+html[data-theme="dark"] .ms-popover {
+  background: rgba(24, 26, 33, 0.98);
+  border-color: rgba(255, 255, 255, 0.11);
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.52);
+}
+
+html[data-theme="dark"] .ms-search-wrap {
+  background: #232632;
+}
+
+html[data-theme="dark"] .ms-search-wrap:focus-within {
+  background: #1c1f29;
+}
+
+html[data-theme="dark"] .ms-search-input {
+  color: #ececec;
+}
+
+html[data-theme="dark"] .ms-option {
+  color: #ececec;
+}
+
+html[data-theme="dark"] .ms-option:hover:not(:disabled),
+html[data-theme="dark"] .ms-option.is-focused:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+html[data-theme="dark"] .ms-option.is-selected {
+  background: var(--primary-soft, rgba(37, 99, 235, 0.22));
+  color: #ffffff;
+}
+
+html[data-theme="dark"] .ms-option-secondary {
+  color: #94a3b8;
+}
+
+html[data-theme="dark"] .ms-option.is-selected .ms-option-secondary {
+  color: #cbd5e1;
+}
+
+html[data-theme="dark"] .ms-preview-btn {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #cbd5e1;
+}
+
+html[data-theme="dark"] .ms-preview-btn:hover {
+  background: rgba(59, 130, 246, 0.24);
+  border-color: rgba(59, 130, 246, 0.45);
+  color: #93c5fd;
+}
+
+html[data-theme="dark"] .ms-preview-btn.is-playing {
+  background: var(--primary, #3b82f6);
+  border-color: var(--primary, #3b82f6);
+  color: #ffffff;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.28);
 }
