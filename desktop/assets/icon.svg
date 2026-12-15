@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#eff6ff"/>
+      <stop offset="100%" stop-color="#dbeafe"/>
+    </linearGradient>
+    <linearGradient id="b1" x1="56" y1="72" x2="368" y2="368" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#2563eb"/>
+    </linearGradient>
+    <linearGradient id="b2" x1="176" y1="184" x2="464" y2="456" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#60a5fa"/>
+      <stop offset="100%" stop-color="#1d4ed8"/>
+    </linearGradient>
+  </defs>
+  <rect x="20" y="20" width="472" height="472" rx="116" fill="url(#bg)"/>
+  <g transform="translate(52, 56) scale(11.4)">
+    <path d="M14 14h14a5 5 0 0 1 5 5v6a5 5 0 0 1-5 5h-2v3.2a.8.8 0 0 1-1.32.6L20.5 30H14a5 5 0 0 1-5-5v-6a5 5 0 0 1 5-5Z" fill="url(#b2)" opacity="0.92"/>
+    <path d="M8 5h15a5 5 0 0 1 5 5v7a5 5 0 0 1-5 5H13.5l-4.2 3.8A.8.8 0 0 1 8 25.2V22a5 5 0 0 1-5-5v-7a5 5 0 0 1 5-5Z" fill="url(#b1)"/>
+    <circle cx="11.5" cy="13.5" r="1.65" fill="#ffffff"/>
+    <circle cx="15.5" cy="13.5" r="1.65" fill="#ffffff"/>
+    <circle cx="19.5" cy="13.5" r="1.65" fill="#ffffff"/>
+  </g>
+</svg>

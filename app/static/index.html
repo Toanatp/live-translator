@@ -4,9 +4,10 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Live Translator</title>
-    <link rel="stylesheet" href="/static/css/style.css?v=20261214w">
-    <link rel="stylesheet" href="/static/css/modern-select.css?v=20261214w">
-    <script src="/static/js/app.js?v=20261214w" type="module"></script>
+    <link rel="stylesheet" href="/static/css/style.css?v=20261215e">
+    <link rel="stylesheet" href="/static/css/modern-select.css?v=20261215e">
+    <script src="/static/js/platform-bridge.js?v=20261215e"></script>
+    <script src="/static/js/app.js?v=20261215e" type="module"></script>
   </head>
 
   <body>
@@ -559,6 +560,17 @@
                       </div>
                       <span class="audio-subnote" id="speakerStatusNote"></span>
                     </div>
+
+                    <label class="cg-setting-row cg-setting-row-clickable">
+                      <div class="cg-row-info">
+                        <strong>Lọc ồn nâng cao (AI — RNNoise)</strong>
+                        <span>Khử tiếng quạt, điều hòa, xe cộ và nhạc nền tại thiết bị (~15 ms). Nên tắt ở nơi yên tĩnh để giữ độ nhạy tối đa.</span>
+                      </div>
+                      <span class="ptt-toggle">
+                        <input type="checkbox" id="aiNoiseToggle">
+                        <span class="ptt-slider"></span>
+                      </span>
+                    </label>
                   </div>
 
                   <div class="cg-section-heading">Giọng nói &amp; Nhịp hội thoại</div>
@@ -662,6 +674,25 @@
                         <span class="ptt-slider"></span>
                       </span>
                     </label>
+                  </div>
+
+                  <div class="mobile-server-block" id="mobileServerBlock" hidden>
+                    <div class="cg-section-heading">Kết nối máy chủ</div>
+                    <div class="cg-settings-rows">
+                      <div class="cg-setting-row cg-setting-row-stack">
+                        <div class="cg-row-top">
+                          <div class="cg-row-info">
+                            <label for="mobileServerUrlInput">Địa chỉ máy chủ Live Translator</label>
+                            <span>Nhập địa chỉ IP LAN máy quầy (VD: http://192.168.1.10:8000) hoặc tên miền HTTPS</span>
+                          </div>
+                        </div>
+                        <div class="audio-row">
+                          <input type="url" id="mobileServerUrlInput" class="cg-text-input" placeholder="http://127.0.0.1:8000" autocomplete="off" spellcheck="false" />
+                          <button type="button" id="mobileServerSaveBtn" class="cg-pill-btn cg-pill-primary">Kết nối</button>
+                        </div>
+                        <span class="audio-subnote" id="mobileServerStatus"></span>
+                      </div>
+                    </div>
                   </div>
                 </section>
 

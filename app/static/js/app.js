@@ -7,7 +7,7 @@
  */
 
 import { startAudioPlayerWorklet, playSpeakerTestChime } from "./audio-player.js";
-import { startAudioRecorderWorklet, getMicStream } from "./audio-recorder.js";
+import { startAudioRecorderWorklet, getMicStream } from "./audio-recorder.js?v=20261215d";
 import {
   MicLevelMonitor,
   TranscriptAccumulator,
@@ -76,6 +76,29 @@ let convoMode = !simulMode;
 const CONVO_MODEL_KEY = "live-translator.model.convo";
 const SIMUL_MODEL_KEY = "live-translator.model.simul";
 const PAUSE_PRESET_KEY = "live-translator.vad.pausePreset";
+const AI_NOISE_KEY = "live-translator.audio.aiNoiseSuppression";
+const aiNoiseToggle = document.getElementById("aiNoiseToggle");
+
+function getAiNoiseSuppression() {
+  return localStorage.getItem(AI_NOISE_KEY) === "true";
+}
+
+if (aiNoiseToggle) {
+  aiNoiseToggle.checked = getAiNoiseSuppression();
+  aiNoiseToggle.addEventListener("change", async () => {
+    localStorage.setItem(AI_NOISE_KEY, aiNoiseToggle.checked ? "true" : "false");
+    if (audioRecorderContext && !deviceSwitchInFlight) {
+      deviceSwitchInFlight = true;
+      try {
+        await restartRecorder();
+      } catch (err) {
+        console.error("Failed to toggle AI noise suppression:", err);
+      } finally {
+        deviceSwitchInFlight = false;
+      }
+    }
+  });
+}
 const VOICE_KEY = "live-translator.voice";
 const VOICE_MODE_KEY = "live-translator.voiceMode";
 const TRANSLATION_STYLE_KEY = "live-translator.translationStyle";
@@ -650,15 +673,21 @@ function clearConversationFeed() {
   conversationStore.clear();
   turnElements.clear();
   messagesDiv.innerHTML = "";
+  lastFinalizedMissingInput = null;
+  lastFinalizedMissingOutput = null;
   scroller.reset();
   if (guestConnect) guestConnect.publishClear();
 }
 
 let convoPauseTimer = null;
 let convoTurnWatchdog = null;
+let lastFinalizedMissingInput = null;
+let lastFinalizedMissingOutput = null;
 const CONVO_PAUSE_TO_TRANSLATING_MS = 1200;
-const CONVO_STALL_TIMEOUT_MS = 4500;
-const CONVO_OUTPUT_STALL_TIMEOUT_MS = 6000;
+const CONVO_STALL_TIMEOUT_MS = 7500;
+const CONVO_OUTPUT_STALL_TIMEOUT_MS = 8000;
+const LATE_INPUT_ATTACH_WINDOW_MS = 2000;
+const LATE_OUTPUT_ATTACH_WINDOW_MS = 3000;
 
 function clearConvoTimers() {
   if (convoPauseTimer) { clearTimeout(convoPauseTimer); convoPauseTimer = null; }
@@ -736,13 +765,36 @@ function loadHistoricalConversation(conv, focusMessageId = null) {
 
 function finalizeTurn() {
   clearConvoTimers();
+  lastFinalizedMissingInput = null;
+  lastFinalizedMissingOutput = null;
   if (currentTurnId) {
-    const msg = conversationStore.get(currentTurnId);
+    const finalizedId = currentTurnId;
+    const msg = conversationStore.get(finalizedId);
     if (msg) {
       msg.status = "completed";
       msg.isFinal = true;
-      renderTurn(currentTurnId);
+      renderTurn(finalizedId);
       if (historySidebar) historySidebar.persistTurn(msg);
+
+      // Remember recently completed half-populated turns so late-arriving
+      // inputTranscription (or outputTranscription after a stall timeout)
+      // reconciles back onto the same bubble instead of creating an orphan card.
+      if (!simulMode) {
+        const hasOrig = Boolean(msg.originalText && msg.originalText.trim());
+        const hasTrans = Boolean(msg.translatedText && msg.translatedText.trim());
+        if (hasTrans && !hasOrig) {
+          lastFinalizedMissingInput = {
+            turnId: finalizedId,
+            atMs: performance.now(),
+            accumulator: new TranscriptAccumulator(),
+          };
+        } else if (hasOrig && !hasTrans) {
+          lastFinalizedMissingOutput = {
+            turnId: finalizedId,
+            atMs: performance.now(),
+          };
+        }
+      }
     }
   }
   currentTurnId = null;
@@ -909,6 +961,32 @@ function connectWebsocket() {
     if (serverMsg.inputTranscription && serverMsg.inputTranscription.text) {
       const transcriptionText = serverMsg.inputTranscription.text;
       const isFinished = Boolean(serverMsg.inputTranscription.finished);
+
+      // If Gemini delivered inputTranscription slightly AFTER turnComplete on a
+      // turn that had only translatedText, attach it back to that same card.
+      if (
+        !currentTurnId &&
+        lastFinalizedMissingInput &&
+        performance.now() - lastFinalizedMissingInput.atMs <= LATE_INPUT_ATTACH_WINDOW_MS
+      ) {
+        const late = lastFinalizedMissingInput;
+        const targetMsg = conversationStore.get(late.turnId);
+        if (targetMsg) {
+          const fullLate = late.accumulator.feed(transcriptionText, isFinished);
+          const renderedLate = applyDisplayMap(cleanCJKSpaces(fullLate));
+          conversationStore.upsert(late.turnId, {
+            originalText: renderedLate,
+          });
+          renderTurn(late.turnId);
+          if (historySidebar) historySidebar.persistTurn(conversationStore.get(late.turnId));
+          if (isFinished) lastFinalizedMissingInput = null;
+          return;
+        }
+        lastFinalizedMissingInput = null;
+      }
+      lastFinalizedMissingInput = null;
+      lastFinalizedMissingOutput = null;
+
       sawInputInTurn = true;
       const fullInput = inputAccumulator.feed(transcriptionText, isFinished);
       const renderedInput = applyDisplayMap(cleanCJKSpaces(fullInput));
@@ -942,6 +1020,7 @@ function connectWebsocket() {
 
     // Handle output transcription (translated speech) — attaches to the SAME turn
     if (serverMsg.outputTranscription && serverMsg.outputTranscription.text) {
+      lastFinalizedMissingInput = null;
       if (convoPauseTimer) { clearTimeout(convoPauseTimer); convoPauseTimer = null; }
       const transcriptionText = serverMsg.outputTranscription.text;
       const isFinished = Boolean(serverMsg.outputTranscription.finished);
@@ -951,6 +1030,18 @@ function connectWebsocket() {
         if (simulSkippedTimer) { clearTimeout(simulSkippedTimer); simulSkippedTimer = null; }
         refreshSessionStatus();
       }
+
+      // If a slow translation arrived right after the watchdog closed an
+      // originalText-only turn, re-open that turn so source & translation stay paired.
+      if (
+        !currentTurnId &&
+        lastFinalizedMissingOutput &&
+        performance.now() - lastFinalizedMissingOutput.atMs <= LATE_OUTPUT_ATTACH_WINDOW_MS &&
+        conversationStore.get(lastFinalizedMissingOutput.turnId)
+      ) {
+        currentTurnId = lastFinalizedMissingOutput.turnId;
+      }
+      lastFinalizedMissingOutput = null;
 
       const fullOutput = outputAccumulator.feed(transcriptionText, isFinished);
       const renderedOutput = applyDisplayMap(fullOutput);
@@ -1195,19 +1286,12 @@ function base64ToArray(base64) {
 // always comes down, with an error the user can act on.
 const AUDIO_START_WATCHDOG_MS = 15000;
 const AUDIO_WARMUP_MS = 3000;
-// Acoustic echo tail after the last 24kHz output PCM sample finishes playing
-// (covers Windows WASAPI/Bluetooth output buffer latency + room reverb).
-const PLAYOUT_ECHO_TAIL_MS = 700;
 
 function noteOutputAudioChunk(byteLength) {
   const durationMs = (byteLength / 2 / 24000) * 1000;
-  const hwLatencyMs = audioPlayerContext
-    ? ((audioPlayerContext.outputLatency || 0) + (audioPlayerContext.baseLatency || 0)) * 1000
-    : 0;
   const now = performance.now();
   const wasPlaying = now < playoutEndMs;
-  const startBase = wasPlaying ? playoutEndMs : now + hwLatencyMs;
-  playoutEndMs = Math.max(now, startBase) + durationMs;
+  playoutEndMs = Math.max(now, playoutEndMs) + durationMs;
   if (!wasPlaying) refreshSessionStatus();
   if (playoutDoneTimer) clearTimeout(playoutDoneTimer);
   playoutDoneTimer = setTimeout(() => {
@@ -1281,7 +1365,9 @@ function startAudio() {
     console.error("Audio player failed to start:", err);
   });
 
-  startAudioRecorderWorklet(audioRecorderHandler, inputPrefs).then(([node, ctx, stream]) => {
+  startAudioRecorderWorklet(audioRecorderHandler, inputPrefs, {
+    aiNoiseSuppression: getAiNoiseSuppression(),
+  }).then(([node, ctx, stream]) => {
     audioRecorderNode = node;
     audioRecorderContext = ctx;
     micStream = stream;
@@ -1653,14 +1739,10 @@ document.addEventListener("keyup", (e) => {
 
 function audioRecorderHandler(pcmData) {
   if (!websocket || websocket.readyState !== WebSocket.OPEN || !is_audio) return;
-  const now = performance.now();
-  // Gate mic audio while translated speech is playing on the speaker so
-  // external/webcam mics cannot re-capture AI's own voice into an echo loop.
-  const livePlayoutActive =
-    !simulMode && !outputMuted && playoutEndMs > 0 && now < playoutEndMs + PLAYOUT_ECHO_TAIL_MS;
-  const replayActive = now < replayGuardUntilMs;
-  if (livePlayoutActive || replayActive) {
-    // Send silence frames so upstream VAD stays cleanly idle without stalling.
+  // Only gate mic frames during explicit manual replay (🔊 button), which uses a
+  // separate AudioContext outside live AEC. Live translation streams continuously
+  // (matching commit e4f1b40d) so fast follow-up sentences are never swallowed.
+  if (performance.now() < replayGuardUntilMs) {
     websocket.send(new ArrayBuffer(pcmData.byteLength));
     return;
   }
@@ -2250,10 +2332,19 @@ function inputDeviceIdOf(stream) {
 async function restartRecorder() {
   if (!audioRecorderContext) return;
   micMonitor.detach();
+  if (audioRecorderNode) {
+    try {
+      audioRecorderNode.port.postMessage({ command: "destroy" });
+    } catch {
+      // ignore
+    }
+  }
   if (micStream) micStream.getTracks().forEach(t => t.stop());
   await audioRecorderContext.close();
   const [node, ctx, stream] = await startAudioRecorderWorklet(
-    audioRecorderHandler, getPriority(AUDIO_INPUT_KEY)
+    audioRecorderHandler,
+    getPriority(AUDIO_INPUT_KEY),
+    { aiNoiseSuppression: getAiNoiseSuppression() }
   );
   audioRecorderNode = node;
   audioRecorderContext = ctx;
@@ -2625,6 +2716,9 @@ function setModalMicHint(text, kind = "") {
   modalMicStatus.className = "audio-subnote" + (kind ? ` ${kind}` : "");
 }
 
+const emptyLiveWaveEl = document.querySelector(".empty-live-wave");
+let lastMicAmpSent = -1;
+
 const micMonitor = new MicLevelMonitor(({ level, hardwareMuted, label }) => {
   const hwChanged = hardwareMuted !== hardwareMicMuted;
   const labelChanged = label && label !== activeMicStreamLabel && !!micStream;
@@ -2633,10 +2727,18 @@ const micMonitor = new MicLevelMonitor(({ level, hardwareMuted, label }) => {
 
   const transmitting = audioInitialized && is_audio && !hardwareMuted;
   const mainLevel = transmitting ? level : 0;
-  if (mainMicMeterFill) {
-    mainMicMeterFill.style.transform = `scaleX(${mainLevel.toFixed(3)})`;
+  if (Math.abs(mainLevel - lastMicAmpSent) >= 0.015) {
+    lastMicAmpSent = mainLevel;
+    const ampStr = mainLevel.toFixed(3);
+    if (mainMicMeterFill) {
+      mainMicMeterFill.style.transform = `scaleX(${ampStr})`;
+    }
+    // Scope --mic-amp ONLY to the local wave element (never documentElement),
+    // avoiding 60fps full-document style recalculation & GPU repaint freezes.
+    if (emptyLiveWaveEl && (!messagesDiv || messagesDiv.childElementCount === 0)) {
+      emptyLiveWaveEl.style.setProperty("--mic-amp", ampStr);
+    }
   }
-  document.documentElement.style.setProperty("--mic-amp", mainLevel.toFixed(3));
 
   if (modalMicMeterFill && !audioOverlay.classList.contains("hidden")) {
     modalMicMeterFill.style.transform = `scaleX(${level.toFixed(3)})`;
@@ -2938,6 +3040,45 @@ if (voiceModernSelect) {
 }
 
 const appearanceController = new AppearanceController();
+
+// Mobile native server URL configuration (shown only inside Capacitor Mobile app)
+const mobileServerBlock = document.getElementById("mobileServerBlock");
+const mobileServerUrlInput = document.getElementById("mobileServerUrlInput");
+const mobileServerSaveBtn = document.getElementById("mobileServerSaveBtn");
+const mobileServerStatus = document.getElementById("mobileServerStatus");
+if (
+  window.LiveTranslatorPlatform &&
+  window.LiveTranslatorPlatform.isNativeMobile &&
+  mobileServerBlock &&
+  mobileServerUrlInput &&
+  mobileServerSaveBtn
+) {
+  mobileServerBlock.hidden = false;
+  mobileServerUrlInput.value = window.LiveTranslatorPlatform.getServerUrl();
+  mobileServerSaveBtn.addEventListener("click", async () => {
+    const nextUrl = window.LiveTranslatorPlatform.setServerUrl(mobileServerUrlInput.value);
+    if (mobileServerStatus) {
+      mobileServerStatus.textContent = "Đang kiểm tra kết nối máy chủ…";
+      mobileServerStatus.className = "audio-subnote";
+    }
+    try {
+      const resp = await fetch("/api/health");
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      if (mobileServerStatus) {
+        mobileServerStatus.textContent = `Đã kết nối thành công tới ${nextUrl || "máy chủ"}`;
+        mobileServerStatus.className = "audio-subnote ok";
+      }
+      reconnectWithNewLanguage({ preserveMessages: true });
+      if (historySidebar) historySidebar.refreshList();
+    } catch {
+      if (mobileServerStatus) {
+        mobileServerStatus.textContent =
+          "Không thể kết nối máy chủ này — hãy kiểm tra IP và đảm bảo app Desktop đang chạy.";
+        mobileServerStatus.className = "audio-subnote error";
+      }
+    }
+  });
+}
 guestConnect = new GuestConnectController({
   getSettings: () => ({
     staff: getStaffLangCode(),

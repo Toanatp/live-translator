@@ -1372,7 +1372,7 @@ body[data-live-phase="disconnected"] .live-activity-bar {
 .mic-orb-btn.is-live {
   background: linear-gradient(145deg, #2563eb 0%, #4f46e5 55%, #06b6d4 100%);
   box-shadow:
-    0 0 0 calc(8px + var(--mic-amp, 0) * 10px) rgba(37, 99, 235, 0.16),
+    0 0 0 10px rgba(37, 99, 235, 0.16),
     0 12px 28px rgba(37, 99, 235, 0.34);
 }
 
@@ -1384,7 +1384,7 @@ body[data-live-phase="disconnected"] .live-activity-bar {
 body[data-live-phase="guest-speaking"] .mic-orb-btn.is-live {
   background: linear-gradient(145deg, #8251d8 0%, #6d28d9 60%, #3b82f6 100%);
   box-shadow:
-    0 0 0 calc(8px + var(--mic-amp, 0) * 10px) rgba(130, 81, 216, 0.2),
+    0 0 0 10px rgba(130, 81, 216, 0.2),
     0 12px 28px rgba(130, 81, 216, 0.35);
 }
 
@@ -2052,6 +2052,26 @@ body[data-live-phase="playing"] .mic-orb-btn.is-live {
 .audio-subnote.ok { color: #15803d; }
 .audio-subnote.warn { color: #b45309; }
 .audio-subnote.error { color: #b91c1c; }
+
+.cg-text-input {
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+  padding: 0 0.85rem;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 0.88rem;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.cg-text-input:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+}
 
 .audio-label-row {
   display: flex;

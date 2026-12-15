@@ -1,0 +1,14 @@
+{
+  "appId": "com.livetranslator.app",
+  "appName": "Live Translator",
+  "webDir": "mobile/www",
+  "server": {
+    "androidScheme": "https",
+    "cleartext": true
+  },
+  "android": {
+    "path": "mobile/android",
+    "allowMixedContent": true,
+    "backgroundColor": "#f6f8fe"
+  }
+}

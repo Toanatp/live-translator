@@ -17,6 +17,13 @@ soak_*.report
 node_modules/
 desktop/node_modules/
 desktop/dist/
+dist-desktop/
+mobile/www/
+mobile/android/app/build/
+mobile/android/build/
+mobile/android/.gradle/
+mobile/android/local.properties
+mobile/android/capacitor-cordova-android-plugins/
 extension/node_modules/
 extension/dist/
 .DS_Store

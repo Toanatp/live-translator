@@ -152,15 +152,15 @@ def _glossary_section(entries: list[GlossaryEntry]) -> str:
     )
 
 
-MODEL = os.getenv("DEMO_AGENT_MODEL", "gemini-3.1-flash-live-preview")
+MODEL = os.getenv("DEMO_AGENT_MODEL", "gemini-4-live")
 SIMUL_MODEL = os.getenv("DEMO_SIMUL_MODEL", "gemini-4-live-translate")
 
 # Whitelisted selectable models per mode. Like VOICES below, unknown model names
 # from a client are rejected and fall back to the server default so an invalid
 # string cannot wedge session_loop in an endless reconnect loop.
 AGENT_MODELS: dict[str, str] = {
-    "gemini-3.1-flash-live-preview": "Nhanh — Phản hồi tức thì (Mặc định)",
-    "gemini-4-live": "Chuẩn xác — Hiểu ngữ cảnh sâu",
+    "gemini-4-live": "Chuẩn xác — Nhạy & hiểu ngữ cảnh sâu (Mặc định)",
+    "gemini-3.1-flash-live-preview": "Nhanh — Bản cũ (phản hồi nhanh)",
 }
 if MODEL not in AGENT_MODELS:
     AGENT_MODELS = {MODEL: "Mặc định hệ thống", **AGENT_MODELS}
@@ -203,14 +203,15 @@ def resolve_simul_model(name: str | None) -> str:
     return SIMUL_MODEL
 
 
-DEFAULT_PAUSE_PRESET = "natural"
+DEFAULT_PAUSE_PRESET = "default"
 
 # Whitelisted server-side VAD pause tolerance presets for Conversation mode.
-# Controls how long the speaker can pause mid-thought before the model translates.
+# "default" omits automatic_activity_detection so Gemini uses its native high-sensitivity VAD.
 PAUSE_PRESETS: dict[str, str] = {
-    "fast": "Fast (600 ms) — short phrases",
-    "natural": "Natural (1100 ms) — breathing & clause pauses (Default)",
-    "patient": "Long thought (1800 ms) — numbers, codes & thinking pauses",
+    "default": "Tự động của AI — Nhạy nhất (Mặc định)",
+    "fast": "Nhanh (600 ms) — câu ngắn",
+    "natural": "Tự nhiên (1100 ms) — nghỉ lấy hơi",
+    "patient": "Nghĩ kỹ (1800 ms) — đọc số, mã máy",
 }
 
 # Maps preset -> (use_low_end_sensitivity, silence_duration_ms, prefix_padding_ms)

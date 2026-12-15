@@ -50,8 +50,36 @@ export async function getMicStream(prefs) {
   return navigator.mediaDevices.getUserMedia(base);
 }
 
-export async function startAudioRecorderWorklet(audioRecorderHandler, devicePrefs) {
-  const audioRecorderContext = new AudioContext({ sampleRate: 16000 });
+let cachedRnnoiseWasm = null;
+
+async function loadRnnoiseWasmBinary() {
+  if (cachedRnnoiseWasm) return cachedRnnoiseWasm.slice(0);
+  const wasmUrl = new URL("../vendor/rnnoise.wasm", import.meta.url);
+  const resp = await fetch(wasmUrl);
+  if (!resp.ok) throw new Error(`Failed to fetch rnnoise.wasm (HTTP ${resp.status})`);
+  cachedRnnoiseWasm = await resp.arrayBuffer();
+  return cachedRnnoiseWasm.slice(0);
+}
+
+export async function startAudioRecorderWorklet(
+  audioRecorderHandler,
+  devicePrefs,
+  { aiNoiseSuppression = false } = {}
+) {
+  let useRnnoise = Boolean(aiNoiseSuppression);
+  let wasmBinary = null;
+  if (useRnnoise) {
+    try {
+      wasmBinary = await loadRnnoiseWasmBinary();
+    } catch (err) {
+      console.warn("AI noise suppression unavailable, falling back to standard recorder:", err);
+      useRnnoise = false;
+    }
+  }
+
+  // RNNoise natively processes 48 kHz frames (480 samples = 10 ms) and decimates
+  // cleanly 3:1 to 16 kHz. Standard mode stays directly on 16 kHz with zero overhead.
+  const audioRecorderContext = new AudioContext({ sampleRate: useRnnoise ? 48000 : 16000 });
   // iOS Safari starts the context "suspended"; without resuming, the worklet
   // never runs and no mic PCM is produced. Resume within the Start gesture.
   //
@@ -66,7 +94,14 @@ export async function startAudioRecorderWorklet(audioRecorderHandler, devicePref
       new Promise((resolve) => setTimeout(resolve, RESUME_TIMEOUT_MS)),
     ]);
   }
-  const workletURL = new URL("./pcm-recorder-processor.js", import.meta.url);
+
+  const processorFile = useRnnoise
+    ? "./rnnoise-recorder-processor.js"
+    : "./pcm-recorder-processor.js";
+  const processorName = useRnnoise
+    ? "rnnoise-recorder-processor"
+    : "pcm-recorder-processor";
+  const workletURL = new URL(processorFile, import.meta.url);
   await audioRecorderContext.audioWorklet.addModule(workletURL);
 
   const micStream = await getMicStream(devicePrefs);
@@ -74,7 +109,8 @@ export async function startAudioRecorderWorklet(audioRecorderHandler, devicePref
 
   const audioRecorderNode = new AudioWorkletNode(
     audioRecorderContext,
-    "pcm-recorder-processor"
+    processorName,
+    useRnnoise ? { processorOptions: { wasmBinary } } : undefined
   );
 
   source.connect(audioRecorderNode);
