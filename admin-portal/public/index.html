@@ -1,0 +1,438 @@
+<!doctype html>
+<html lang="vi" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Live Translator — Quản trị hệ thống</title>
+    <link rel="icon" type="image/png" href="/logo_app.png" />
+    <link rel="stylesheet" href="/style.css?v=20261216q" />
+    <script src="/vendor/supabase.js"></script>
+    <script src="/kb-admin.js?v=20261216q" defer></script>
+    <script src="/app.js?v=20261216q" defer></script>
+  </head>
+  <body>
+    <!-- Full-Screen Admin Login Gate -->
+    <div class="auth-screen" id="authScreen">
+      <div class="auth-glow" aria-hidden="true"></div>
+      <div class="auth-card">
+        <div class="auth-brand">
+          <img src="/logo_app.png" alt="Live Translator" class="auth-logo" />
+          <h1>Live Translator Admin</h1>
+          <p>Cổng quản trị tài khoản, phân quyền &amp; kho API Key</p>
+        </div>
+
+        <div class="auth-checking" id="authChecking">
+          <div class="spinner"></div>
+          <span>Đang kiểm tra phiên đăng nhập…</span>
+        </div>
+
+        <div class="auth-alert hidden" id="authAlert" role="alert">
+          <span class="auth-alert-ico">!</span>
+          <span id="authAlertText"></span>
+        </div>
+
+        <!-- Login Form -->
+        <div class="auth-pane hidden" id="loginPane">
+          <button type="button" class="btn-google" id="googleLoginBtn">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"/>
+              <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"/>
+              <path fill="#FBBC05" d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"/>
+              <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"/>
+            </svg>
+            <span>Tiếp tục với Google</span>
+          </button>
+
+          <div class="auth-divider"><span>hoặc đăng nhập bằng Email Admin</span></div>
+
+          <form id="loginForm" class="stack-form" novalidate>
+            <div class="field">
+              <label for="loginEmail">Email quản trị</label>
+              <input type="email" id="loginEmail" placeholder="admin@baohanhone.com" autocomplete="username" required />
+            </div>
+            <div class="field">
+              <div class="field-row">
+                <label for="loginPassword">Mật khẩu</label>
+                <button type="button" class="link-btn" id="openForgotBtn">Quên mật khẩu?</button>
+              </div>
+              <div class="pw-wrap">
+                <input type="password" id="loginPassword" placeholder="Nhập mật khẩu" autocomplete="current-password" required />
+                <button type="button" class="pw-eye" id="togglePwBtn" aria-label="Hiện mật khẩu">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+                </button>
+              </div>
+            </div>
+            <button type="submit" class="btn-primary" id="loginSubmitBtn">Đăng nhập quản trị</button>
+          </form>
+          <p class="auth-note">Chỉ tài khoản có vai trò <strong>Quản trị viên (Admin)</strong> mới được truy cập trang này.</p>
+        </div>
+
+        <!-- Forgot Password -->
+        <div class="auth-pane hidden" id="forgotPane">
+          <form id="forgotForm" class="stack-form" novalidate>
+            <div class="field">
+              <label for="forgotEmail">Email tài khoản</label>
+              <input type="email" id="forgotEmail" placeholder="admin@baohanhone.com" autocomplete="email" required />
+            </div>
+            <button type="submit" class="btn-primary" id="forgotSubmitBtn">Gửi liên kết đặt lại mật khẩu</button>
+            <button type="button" class="btn-ghost" id="backLoginBtn">Quay lại đăng nhập</button>
+          </form>
+        </div>
+
+        <!-- Recovery New Password -->
+        <div class="auth-pane hidden" id="recoveryPane">
+          <form id="recoveryForm" class="stack-form" novalidate>
+            <div class="field">
+              <label for="recoveryPw1">Mật khẩu mới (tối thiểu 6 ký tự)</label>
+              <input type="password" id="recoveryPw1" placeholder="Nhập mật khẩu mới" autocomplete="new-password" required />
+            </div>
+            <div class="field">
+              <label for="recoveryPw2">Xác nhận mật khẩu mới</label>
+              <input type="password" id="recoveryPw2" placeholder="Nhập lại mật khẩu mới" autocomplete="new-password" required />
+            </div>
+            <button type="submit" class="btn-primary" id="recoverySubmitBtn">Lưu mật khẩu mới</button>
+          </form>
+        </div>
+      </div>
+    </div>
+
+    <!-- Main Admin Shell (Left Navigation Sidebar + Right Content Area) -->
+    <div class="admin-shell hidden" id="dashboard">
+      <aside class="admin-sidebar" id="adminSidebar" aria-label="Điều hướng quản trị">
+        <div class="sidebar-brand">
+          <img src="/logo_app.png" alt="" class="sidebar-logo" />
+          <div class="sidebar-brand-text">
+            <strong>Live Translator</strong>
+            <span>Bảo Hành One · Admin</span>
+          </div>
+        </div>
+
+        <nav class="sidebar-nav">
+          <div class="nav-group-label">Quản trị hệ thống</div>
+
+          <button type="button" class="nav-item active" data-tab="users">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+            <span>Quản trị người dùng</span>
+            <span class="nav-badge" id="navUsersCount">0</span>
+          </button>
+
+          <button type="button" class="nav-item" data-tab="kb">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20"/></svg>
+            <span>Kho kiến thức</span>
+            <span class="nav-badge" id="navKbVersion">v1</span>
+          </button>
+
+          <button type="button" class="nav-item" data-tab="keys">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>
+            <span>Kho API Key</span>
+            <span class="nav-badge nav-badge-ok" id="navKeysBadge">0/0</span>
+          </button>
+        </nav>
+
+        <div class="sidebar-footer">
+          <div class="sidebar-me" id="adminMeBadge">Admin</div>
+          <div class="sidebar-footer-actions">
+            <button type="button" class="icon-pill" id="themeToggleBtn" title="Chuyển sáng / tối">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+            </button>
+            <button type="button" class="btn-ghost-xs" id="openChangePwBtn">Đổi mật khẩu</button>
+            <button type="button" class="btn-danger-xs" id="logoutBtn">Đăng xuất</button>
+          </div>
+        </div>
+      </aside>
+
+      <main class="admin-main">
+        <!-- TAB 1: QUẢN TRỊ NGƯỜI DÙNG -->
+        <section class="tab-pane active" data-pane="users">
+          <div class="page-head">
+            <div>
+              <h2>Quản trị người dùng</h2>
+              <p>Tạo tài khoản, cấp quyền truy cập Web / Desktop / Mobile, khóa tức thì và đặt lại mật khẩu</p>
+            </div>
+            <div class="page-actions">
+              <button type="button" class="btn-ghost-sm" id="refreshBtn">Làm mới</button>
+              <button type="button" class="btn-primary-sm" id="addUserBtn">+ Thêm tài khoản</button>
+            </div>
+          </div>
+
+          <section class="stats-grid" id="statsGrid"></section>
+
+          <section class="toolbar">
+            <div class="search-box">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+              <input type="search" id="searchInput" placeholder="Tìm theo email, họ tên hoặc ghi chú…" autocomplete="off" />
+            </div>
+            <select id="roleFilter" class="select-pill" aria-label="Lọc vai trò">
+              <option value="all">Tất cả vai trò</option>
+              <option value="admin">Quản trị viên</option>
+              <option value="staff">Nhân viên</option>
+            </select>
+            <select id="statusFilter" class="select-pill" aria-label="Lọc trạng thái">
+              <option value="all">Tất cả trạng thái</option>
+              <option value="active">Đang cấp quyền</option>
+              <option value="locked">Đã khóa</option>
+            </select>
+          </section>
+
+          <section class="table-card">
+            <div class="table-head">
+              <span>Người dùng</span>
+              <span>Nền tảng</span>
+              <span>Đăng nhập gần nhất</span>
+              <span>Cấp quyền</span>
+              <span class="right">Thao tác</span>
+            </div>
+            <div id="usersList" class="users-list">
+              <div class="empty-state">Đang tải danh sách người dùng…</div>
+            </div>
+          </section>
+        </section>
+
+        <!-- TAB 2: KHO KIẾN THỨC (TÀI LIỆU & TÌNH HUỐNG — SUBIZ STYLE) -->
+        <section class="tab-pane" data-pane="kb">
+          <div class="page-head">
+            <div>
+              <h2>Kho kiến thức</h2>
+              <p>Quản lý tài liệu, hỏi–đáp và chỉ dẫn tình huống tập trung — mỗi khi lưu sẽ gửi thông báo đồng bộ ngay tới các máy nhân viên</p>
+            </div>
+            <div class="page-actions">
+              <span class="kb-version-chip" id="kbVersionChip">Phiên bản đồng bộ: v1</span>
+              <button type="button" class="btn-ghost-sm" id="kbToggleSimBtn">▷ Xem thử</button>
+            </div>
+          </div>
+
+          <div class="kb-workspace-grid" id="kbWorkspaceGrid">
+            <div class="kb-main-col">
+              <div class="kb-subtabs">
+                <button type="button" class="kb-subtab active" data-kb-subtab="docs">
+                  <span>Tài liệu</span>
+                  <span class="nav-badge" id="kbDocsTabCount">0</span>
+                </button>
+                <button type="button" class="kb-subtab" data-kb-subtab="scenarios">
+                  <span>Tình huống</span>
+                  <span class="nav-badge" id="kbScensTabCount">0</span>
+                </button>
+              </div>
+
+              <!-- Sub-pane 1: Tài liệu & Hỏi-Đáp -->
+              <div class="kb-subpane active" data-kb-subpane="docs">
+                <div class="toolbar">
+                  <div class="search-box">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                    <input type="search" id="kbDocsSearch" placeholder="Tìm trong tất cả tài liệu &amp; hỏi–đáp…" autocomplete="off" />
+                  </div>
+                  <select id="kbDocsTypeFilter" class="select-pill">
+                    <option value="all">Tất cả loại</option>
+                    <option value="document">Tài liệu văn bản</option>
+                    <option value="qa">Hỏi–Đáp (Q&amp;A)</option>
+                  </select>
+                  <select id="kbDocsScopeFilter" class="select-pill">
+                    <option value="all">Tất cả phạm vi</option>
+                  </select>
+                  <div class="kb-dropdown-wrap">
+                    <button type="button" class="btn-primary-sm" id="kbAddMenuBtn">+ Thêm kiến thức ▾</button>
+                    <div class="kb-dropdown-menu hidden" id="kbAddMenu">
+                      <button type="button" id="kbAddDocBtn"><strong>Soạn tài liệu</strong><small>Bảng giá, quy trình, chính sách</small></button>
+                      <button type="button" id="kbAddQaBtn"><strong>Tạo Hỏi–Đáp (Q&amp;A)</strong><small>Câu hỏi thường gặp &amp; trả lời chuẩn</small></button>
+                      <button type="button" id="kbAddFileBtn"><strong>Tải file lên</strong><small>Nhập từ .txt, .md, .csv</small></button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="kb-bulk-bar hidden" id="kbDocsBulkBar">
+                  <span id="kbDocsBulkCount">Đã chọn 0 mục</span>
+                  <div class="drawer-actions">
+                    <button type="button" class="btn-ghost-xs" id="kbDocsBulkClearBtn">Bỏ chọn</button>
+                    <button type="button" class="btn-danger-sm" id="kbDocsBulkDeleteBtn">Xóa đã chọn</button>
+                  </div>
+                </div>
+
+                <div class="table-card">
+                  <div class="table-head kb-docs-grid">
+                    <span><input type="checkbox" class="kb-chk" id="kbDocsSelectAll" aria-label="Chọn tất cả" /></span>
+                    <span>Tên tài liệu / Câu hỏi</span>
+                    <span>Loại</span>
+                    <span>Trạng thái</span>
+                    <span class="right">Thao tác</span>
+                  </div>
+                  <div id="kbDocsList" class="users-list"></div>
+                </div>
+              </div>
+
+              <!-- Sub-pane 2: Tình huống -->
+              <div class="kb-subpane" data-kb-subpane="scenarios">
+                <div class="toolbar">
+                  <div class="search-box">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                    <input type="search" id="kbScensSearch" placeholder="Tìm tình huống hoặc chỉ dẫn…" autocomplete="off" />
+                  </div>
+                  <select id="kbScensTriggerFilter" class="select-pill">
+                    <option value="all">Tất cả kích hoạt</option>
+                    <option value="always">Luôn áp dụng</option>
+                    <option value="topic">Theo chủ đề</option>
+                  </select>
+                  <select id="kbScensScopeFilter" class="select-pill">
+                    <option value="all">Tất cả phạm vi</option>
+                  </select>
+                  <button type="button" class="btn-primary-sm" id="kbAddScenBtn">+ Thêm chỉ dẫn</button>
+                </div>
+
+                <div class="kb-bulk-bar hidden" id="kbScensBulkBar">
+                  <span id="kbScensBulkCount">Đã chọn 0 tình huống</span>
+                  <div class="drawer-actions">
+                    <button type="button" class="btn-ghost-xs" id="kbScensBulkClearBtn">Bỏ chọn</button>
+                    <button type="button" class="btn-danger-sm" id="kbScensBulkDeleteBtn">Xóa đã chọn</button>
+                  </div>
+                </div>
+
+                <div class="table-card">
+                  <div class="table-head kb-scens-grid">
+                    <span><input type="checkbox" class="kb-chk" id="kbScensSelectAll" aria-label="Chọn tất cả" /></span>
+                    <span>Tên tình huống &amp; Phạm vi áp dụng</span>
+                    <span>Kích hoạt</span>
+                    <span>Trạng thái</span>
+                    <span class="right">Thao tác</span>
+                  </div>
+                  <div id="kbScensList" class="users-list"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Right-docked Flow Simulator -->
+            <aside class="kb-sim-panel hidden" id="kbSimPanel">
+              <div class="kb-sim-head">
+                <strong>Thử nghiệm luồng AI</strong>
+                <div class="drawer-actions">
+                  <button type="button" class="btn-ghost-xs" id="kbSimResetBtn">Làm mới</button>
+                  <button type="button" class="close-btn" id="kbSimCloseBtn">✕</button>
+                </div>
+              </div>
+              <div class="kb-sim-controls">
+                <select id="kbSimBranch" class="select-pill" style="min-width:0;flex:1;height:34px;font-size:0.78rem"></select>
+                <select id="kbSimLang" class="select-pill" style="min-width:0;width:110px;height:34px;font-size:0.78rem">
+                  <option value="Vietnamese">Tiếng Việt</option>
+                  <option value="English">English</option>
+                  <option value="Japanese">日本語</option>
+                  <option value="Korean">한국어</option>
+                </select>
+              </div>
+              <div class="kb-sim-chips">
+                <button type="button" class="sim-chip" data-kb-chip="Thay màn hình iPhone 14 Pro Max giá bao nhiêu?">Giá màn iP14 PM</button>
+                <button type="button" class="sim-chip" data-kb-chip="Chi nhánh 1E đường 3/2 chuyển đi đâu?">Địa chỉ 3/2</button>
+                <button type="button" class="sim-chip" data-kb-chip="Giá đã bao gồm công thay và VAT chưa?">Công thay &amp; VAT</button>
+              </div>
+              <div class="kb-sim-messages" id="kbSimMessages">
+                <div class="sim-empty">Nhập câu hỏi như khách hàng để xem tình huống khớp và câu trả lời thực tế của AI.</div>
+              </div>
+              <form class="kb-sim-form" id="kbSimForm">
+                <input type="text" id="kbSimInput" placeholder="Nhập câu hỏi khách hàng…" autocomplete="off" />
+                <button type="submit" class="btn-primary-sm">Gửi</button>
+              </form>
+            </aside>
+          </div>
+          <datalist id="branchDatalist"></datalist>
+        </section>
+
+        <!-- TAB 3: KHO API KEY GEMINI -->
+        <section class="tab-pane" data-pane="keys">
+          <div class="page-head">
+            <div>
+              <h2>Kho API Key Gemini</h2>
+              <p>Quản lý nhiều API Key mã hóa AES-256, tự động theo dõi trạng thái theo từng model (Live / Text / TTS) và tự chuyển dự phòng khi hết quota</p>
+            </div>
+            <div class="page-actions">
+              <button type="button" class="btn-ghost-sm" id="probeAllKeysBtn">Kiểm tra tất cả</button>
+              <button type="button" class="btn-ghost-sm" id="bulkAddKeysBtn">+ Nhập nhiều Key</button>
+              <button type="button" class="btn-primary-sm" id="addKeyBtn">+ Thêm API Key</button>
+            </div>
+          </div>
+
+          <section class="stats-grid" id="keysStatsGrid"></section>
+
+          <section class="pool-config-bar">
+            <div class="pool-config-left">
+              <label for="poolStrategySelect">Chiến lược phân bổ:</label>
+              <select id="poolStrategySelect" class="select-pill">
+                <option value="failover">Ưu tiên dự phòng (Failover theo thứ hạng)</option>
+                <option value="round_robin">Chia đều tải (Round-Robin)</option>
+              </select>
+            </div>
+            <div class="pool-config-meta" id="poolConfigMeta">
+              Tự hồi phục RPM sau 90s · Reset quota ngày lúc 15:05 giờ VN
+            </div>
+          </section>
+
+          <section class="table-card">
+            <div class="table-head keys-grid">
+              <span>Tên &amp; Mã Key</span>
+              <span>Sức khỏe theo Model</span>
+              <span>Hôm nay / Kiểm tra</span>
+              <span>Bật / Tắt</span>
+              <span class="right">Thao tác</span>
+            </div>
+            <div id="keysList" class="users-list">
+              <div class="empty-state">Đang tải kho API Key…</div>
+            </div>
+          </section>
+        </section>
+      </main>
+    </div>
+
+    <!-- Slide-over Drawer (Shared for Users & API Keys) -->
+    <div class="drawer-backdrop hidden" id="drawerBackdrop">
+      <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="drawerTitle">
+        <div class="drawer-head">
+          <h3 id="drawerTitle">Thêm mới</h3>
+          <button type="button" class="close-btn" id="drawerClose" aria-label="Đóng">✕</button>
+        </div>
+        <div class="drawer-body" id="drawerBody"></div>
+        <div class="drawer-foot">
+          <span class="drawer-status" id="drawerStatus"></span>
+          <div class="drawer-actions">
+            <button type="button" class="btn-ghost-sm" id="drawerCancel">Hủy</button>
+            <button type="button" class="btn-primary-sm" id="drawerSave">Lưu</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Confirm Delete Modal -->
+    <div class="modal-backdrop hidden" id="confirmBackdrop">
+      <div class="modal-card" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle">
+        <h3 id="confirmTitle">Xác nhận xóa</h3>
+        <p id="confirmDesc"></p>
+        <div class="modal-actions">
+          <button type="button" class="btn-ghost-sm" id="confirmCancel">Hủy</button>
+          <button type="button" class="btn-danger-solid" id="confirmOk">Xóa</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Personal Change Password Modal -->
+    <div class="modal-backdrop hidden" id="changePwBackdrop">
+      <div class="modal-card" role="dialog" aria-modal="true">
+        <div class="modal-head-row">
+          <h3>Đổi mật khẩu tài khoản</h3>
+          <button type="button" class="close-btn" id="changePwClose">✕</button>
+        </div>
+        <form id="changePwForm" class="stack-form" novalidate>
+          <div class="field">
+            <label for="changePw1">Mật khẩu mới (tối thiểu 6 ký tự)</label>
+            <input type="password" id="changePw1" placeholder="Nhập mật khẩu mới" autocomplete="new-password" required />
+          </div>
+          <div class="field">
+            <label for="changePw2">Xác nhận mật khẩu mới</label>
+            <input type="password" id="changePw2" placeholder="Nhập lại mật khẩu mới" autocomplete="new-password" required />
+          </div>
+          <div class="drawer-status" id="changePwStatus"></div>
+          <div class="modal-actions">
+            <button type="button" class="btn-ghost-sm" id="changePwCancel">Hủy</button>
+            <button type="submit" class="btn-primary-sm">Cập nhật</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <div class="toast-stack" id="toastStack"></div>
+  </body>
+</html>

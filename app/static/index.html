@@ -4,13 +4,105 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Live Translator</title>
-    <link rel="stylesheet" href="/static/css/style.css?v=20261215e">
-    <link rel="stylesheet" href="/static/css/modern-select.css?v=20261215e">
-    <script src="/static/js/platform-bridge.js?v=20261215e"></script>
-    <script src="/static/js/app.js?v=20261215e" type="module"></script>
+    <link rel="icon" type="image/png" href="/static/img/logo_app.png?v=20261216x">
+    <link rel="apple-touch-icon" href="/static/img/logo_app.png?v=20261216x">
+    <link rel="stylesheet" href="/static/css/style.css?v=20261216x">
+    <link rel="stylesheet" href="/static/css/modern-select.css?v=20261216x">
+    <script src="/static/js/platform-bridge.js?v=20261216x"></script>
+    <script src="/static/vendor/supabase.js?v=20261216x"></script>
+    <script src="/static/js/auth-client.js?v=20261216x"></script>
+    <script src="/static/js/app.js?v=20261216x" type="module"></script>
   </head>
 
-  <body>
+  <body class="auth-locked">
+    <!-- Full-Screen Login / Access Guard Overlay -->
+    <div class="auth-overlay" id="authOverlay" role="dialog" aria-modal="true" aria-labelledby="authBrandTitle">
+      <div class="auth-backdrop-glow" aria-hidden="true"></div>
+      <div class="auth-card">
+        <div class="auth-brand">
+          <img src="/static/img/logo_app.png?v=20261216x" alt="Live Translator" class="auth-brand-logo">
+          <h1 id="authBrandTitle">Live Translator</h1>
+          <p class="auth-brand-sub">Đăng nhập tài khoản được cấp quyền để sử dụng ứng dụng</p>
+        </div>
+
+        <div class="auth-checking-box" id="authCheckingBox">
+          <div class="loading-spinner"></div>
+          <span>Đang kiểm tra phiên đăng nhập…</span>
+        </div>
+
+        <div class="auth-alert hidden" id="authAlertBox" role="alert">
+          <span class="auth-alert-ico" aria-hidden="true">!</span>
+          <span id="authAlertText"></span>
+        </div>
+
+        <!-- Pane 1: Email + Password & Google Login -->
+        <div class="auth-pane hidden" id="authLoginPane">
+          <button type="button" class="auth-google-btn" id="authGoogleBtn">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"/>
+              <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"/>
+              <path fill="#FBBC05" d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"/>
+              <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"/>
+            </svg>
+            <span>Tiếp tục với Google</span>
+          </button>
+
+          <div class="auth-divider"><span>hoặc đăng nhập bằng Email</span></div>
+
+          <form id="authLoginForm" class="auth-form" novalidate>
+            <div class="auth-field">
+              <label for="authEmailInput">Email</label>
+              <input type="email" id="authEmailInput" placeholder="nhanvien@baohanhone.com" autocomplete="username" required>
+            </div>
+
+            <div class="auth-field">
+              <div class="auth-field-row">
+                <label for="authPasswordInput">Mật khẩu</label>
+                <button type="button" class="auth-link-btn" id="authForgotLinkBtn">Quên mật khẩu?</button>
+              </div>
+              <div class="auth-pw-wrap">
+                <input type="password" id="authPasswordInput" placeholder="Nhập mật khẩu" autocomplete="current-password" required>
+                <button type="button" class="auth-pw-toggle" id="authTogglePwBtn" aria-label="Hiện hoặc ẩn mật khẩu" aria-pressed="false">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+                </button>
+              </div>
+            </div>
+
+            <button type="submit" class="auth-primary-btn" id="authLoginSubmitBtn">Đăng nhập</button>
+          </form>
+
+          <p class="auth-footnote">Chỉ tài khoản đã được Quản trị viên cấp quyền mới có thể truy cập.</p>
+        </div>
+
+        <!-- Pane 2: Forgot Password -->
+        <div class="auth-pane hidden" id="authForgotPane">
+          <form id="authForgotForm" class="auth-form" novalidate>
+            <div class="auth-field">
+              <label for="authForgotEmailInput">Nhập email tài khoản của bạn</label>
+              <input type="email" id="authForgotEmailInput" placeholder="nhanvien@baohanhone.com" autocomplete="email" required>
+            </div>
+            <button type="submit" class="auth-primary-btn" id="authForgotSubmitBtn">Gửi liên kết đặt lại mật khẩu</button>
+            <button type="button" class="auth-secondary-btn" id="authForgotBackBtn">Quay lại đăng nhập</button>
+          </form>
+        </div>
+
+        <!-- Pane 3: Password Recovery (after opening reset link) -->
+        <div class="auth-pane hidden" id="authRecoveryPane">
+          <form id="authRecoveryForm" class="auth-form" novalidate>
+            <div class="auth-field">
+              <label for="authRecoveryPw1">Mật khẩu mới (tối thiểu 6 ký tự)</label>
+              <input type="password" id="authRecoveryPw1" placeholder="Nhập mật khẩu mới" autocomplete="new-password" required>
+            </div>
+            <div class="auth-field">
+              <label for="authRecoveryPw2">Xác nhận mật khẩu mới</label>
+              <input type="password" id="authRecoveryPw2" placeholder="Nhập lại mật khẩu mới" autocomplete="new-password" required>
+            </div>
+            <button type="submit" class="auth-primary-btn" id="authRecoverySubmitBtn">Lưu mật khẩu mới</button>
+          </form>
+        </div>
+      </div>
+    </div>
+
     <div class="app-shell" id="appShell">
       <!-- Mobile drawer backdrop -->
       <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
@@ -21,23 +113,7 @@
           <!-- Collapsed Mini-Rail Logo -> Hover Morph to Expand Button (ChatGPT-style) -->
           <button type="button" class="rail-brand-toggle" id="railExpandBtn" aria-label="Mở rộng sidebar (Ctrl+Shift+S)" data-tooltip="Bật tắt sidebar" data-shortcut="Ctrl+Shift+S">
             <span class="brand-logo brand-logo-sm rail-logo-default" aria-hidden="true">
-              <svg viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <defs>
-                  <linearGradient id="brandBlueARail" x1="2" y1="4" x2="26" y2="26" gradientUnits="userSpaceOnUse">
-                    <stop stop-color="#38bdf8"/>
-                    <stop offset="1" stop-color="#2563eb"/>
-                  </linearGradient>
-                  <linearGradient id="brandBlueBRail" x1="12" y1="12" x2="34" y2="34" gradientUnits="userSpaceOnUse">
-                    <stop stop-color="#60a5fa"/>
-                    <stop offset="1" stop-color="#1d4ed8"/>
-                  </linearGradient>
-                </defs>
-                <path d="M14 14h14a5 5 0 0 1 5 5v6a5 5 0 0 1-5 5h-2v3.2a.8.8 0 0 1-1.32.6L20.5 30H14a5 5 0 0 1-5-5v-6a5 5 0 0 1 5-5Z" fill="url(#brandBlueBRail)" opacity="0.9"/>
-                <path d="M8 5h15a5 5 0 0 1 5 5v7a5 5 0 0 1-5 5H13.5l-4.2 3.8A.8.8 0 0 1 8 25.2V22a5 5 0 0 1-5-5v-7a5 5 0 0 1 5-5Z" fill="url(#brandBlueARail)"/>
-                <circle cx="11.5" cy="13.5" r="1.6" fill="#fff"/>
-                <circle cx="15.5" cy="13.5" r="1.6" fill="#fff"/>
-                <circle cx="19.5" cy="13.5" r="1.6" fill="#fff"/>
-              </svg>
+              <img src="/static/img/logo_app.png?v=20261215j" alt="" class="brand-logo-img">
             </span>
             <span class="rail-logo-expand" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="m14 9 3 3-3 3"/></svg>
@@ -48,23 +124,7 @@
           <div class="mode-switcher" id="modeSwitcher">
             <button type="button" class="mode-switcher-btn" id="modeSwitcherBtn" aria-haspopup="menu" aria-expanded="false">
               <span class="brand-logo brand-logo-sm" aria-hidden="true">
-                <svg viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
-                  <defs>
-                    <linearGradient id="brandBlueA" x1="2" y1="4" x2="26" y2="26" gradientUnits="userSpaceOnUse">
-                      <stop stop-color="#38bdf8"/>
-                      <stop offset="1" stop-color="#2563eb"/>
-                    </linearGradient>
-                    <linearGradient id="brandBlueB" x1="12" y1="12" x2="34" y2="34" gradientUnits="userSpaceOnUse">
-                      <stop stop-color="#60a5fa"/>
-                      <stop offset="1" stop-color="#1d4ed8"/>
-                    </linearGradient>
-                  </defs>
-                  <path d="M14 14h14a5 5 0 0 1 5 5v6a5 5 0 0 1-5 5h-2v3.2a.8.8 0 0 1-1.32.6L20.5 30H14a5 5 0 0 1-5-5v-6a5 5 0 0 1 5-5Z" fill="url(#brandBlueB)" opacity="0.9"/>
-                  <path d="M8 5h15a5 5 0 0 1 5 5v7a5 5 0 0 1-5 5H13.5l-4.2 3.8A.8.8 0 0 1 8 25.2V22a5 5 0 0 1-5-5v-7a5 5 0 0 1 5-5Z" fill="url(#brandBlueA)"/>
-                  <circle cx="11.5" cy="13.5" r="1.6" fill="#fff"/>
-                  <circle cx="15.5" cy="13.5" r="1.6" fill="#fff"/>
-                  <circle cx="19.5" cy="13.5" r="1.6" fill="#fff"/>
-                </svg>
+                <img src="/static/img/logo_app.png?v=20261215j" alt="" class="brand-logo-img">
               </span>
               <span class="mode-switcher-label" id="modeSwitcherLabel">Hội thoại</span>
               <svg class="mode-switcher-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
@@ -206,14 +266,39 @@
               <span class="cg-menu-text"><strong>Cửa sổ phụ đề</strong></span>
             </button>
 
+            <div class="cg-menu-divider" id="sidebarAuthDivider" hidden></div>
+
+            <button id="openAdminUsersMenu" type="button" class="cg-menu-item" role="menuitem" hidden>
+              <span class="cg-menu-ico" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+              </span>
+              <span class="cg-menu-text"><strong>Trang quản trị ↗</strong></span>
+            </button>
+
+            <button id="openChangePasswordMenu" type="button" class="cg-menu-item" role="menuitem" hidden>
+              <span class="cg-menu-ico" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+              </span>
+              <span class="cg-menu-text"><strong>Đổi mật khẩu</strong></span>
+            </button>
+
+            <button id="authLogoutMenuBtn" type="button" class="cg-menu-item cg-menu-item-danger" role="menuitem" hidden>
+              <span class="cg-menu-ico" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/></svg>
+              </span>
+              <span class="cg-menu-text"><strong>Đăng xuất</strong></span>
+            </button>
+
             <!-- Hidden synced Simul checkbox for existing state logic -->
             <input type="checkbox" id="simulToggle" hidden>
           </div>
 
           <button type="button" class="sidebar-footer-btn" id="sidebarMenuBtn" aria-haspopup="menu" aria-expanded="false" data-tooltip="Cài đặt & Tiện ích">
-            <span class="footer-avatar" aria-hidden="true">LT</span>
+            <span class="footer-avatar footer-avatar-logo" aria-hidden="true">
+              <img src="/static/img/logo_app.png?v=20261215j" alt="" class="footer-avatar-img">
+            </span>
             <span class="footer-meta">
-              <strong>Live Translator</strong>
+              <strong id="sidebarFooterName">Live Translator</strong>
               <small id="sidebarFooterSub">Cài đặt &amp; Tiện ích</small>
             </span>
             <span class="footer-menu-dots" aria-hidden="true">
@@ -261,6 +346,56 @@
           </div>
 
           <div class="workspace-header-right">
+            <!-- 3-Mode Assistant Switcher (Human / AI Suggest / AI Auto-Reply) -->
+            <div class="assistant-mode-switcher" id="assistantModeSwitcher">
+              <button type="button" class="assistant-mode-btn" id="assistantModeBtn" data-mode="human" aria-haspopup="menu" aria-expanded="false" title="Chọn chế độ trả lời hội thoại">
+                <span class="assistant-mode-dot" aria-hidden="true"></span>
+                <span class="assistant-mode-label" id="assistantModeLabel">Người thật</span>
+                <svg class="assistant-mode-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+
+              <div class="cg-popover assistant-mode-menu hidden" id="assistantModeMenu" role="menu">
+                <button type="button" class="cg-menu-item assistant-mode-option active" data-assistant-mode="human" role="menuitemradio" aria-checked="true">
+                  <span class="cg-menu-ico" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+                  </span>
+                  <span class="cg-menu-text">
+                    <strong>Chế độ 1 · Chỉ người thật</strong>
+                    <small>Dịch thuần thời gian thực, không tra tài liệu</small>
+                  </span>
+                  <span class="cg-menu-check" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+                  </span>
+                </button>
+
+                <button type="button" class="cg-menu-item assistant-mode-option" data-assistant-mode="suggest" role="menuitemradio" aria-checked="false">
+                  <span class="cg-menu-ico" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/></svg>
+                  </span>
+                  <span class="cg-menu-text">
+                    <strong>Chế độ 2 · Gợi ý AI</strong>
+                    <small>Tra tài liệu và hiện gợi ý; bấm để phát giọng đọc</small>
+                  </span>
+                  <span class="cg-menu-check" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+                  </span>
+                </button>
+
+                <button type="button" class="cg-menu-item assistant-mode-option" data-assistant-mode="auto" role="menuitemradio" aria-checked="false">
+                  <span class="cg-menu-ico" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg>
+                  </span>
+                  <span class="cg-menu-text">
+                    <strong>Chế độ 3 · AI tự trả lời</strong>
+                    <small>AI tự tra tài liệu và trả lời trực tiếp bằng giọng nói</small>
+                  </span>
+                  <span class="cg-menu-check" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+                  </span>
+                </button>
+              </div>
+            </div>
+
             <div class="connection-status" id="connectionStatusPill" role="status" aria-live="polite">
               <span class="status-indicator connecting" id="statusIndicator"></span>
               <span id="statusText">Đang kết nối…</span>
@@ -278,12 +413,39 @@
                 <div class="empty-wave-bars">
                   <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
                 </div>
-                <span class="empty-wave-caption">Đang lắng nghe — hãy bắt đầu nói…</span>
               </div>
               <button type="button" id="scrollToBottomBtn" class="scroll-bottom-btn hidden" aria-label="Đi tới tin nhắn mới nhất">
                 <span aria-hidden="true">↓</span>
                 <span>Tin nhắn mới nhất</span>
               </button>
+            </div>
+
+            <!-- Mode 2: Floating AI Suggestion Card (shown only when a suggestion is ready/loading) -->
+            <div class="ai-suggestion-tray hidden" id="aiSuggestionTray" role="region" aria-label="Gợi ý trả lời từ AI">
+              <div class="ai-suggestion-card">
+                <div class="ai-suggestion-head">
+                  <div class="ai-suggestion-title">
+                    <span class="ai-spark-ico" aria-hidden="true">✦</span>
+                    <strong id="aiSuggestionHeading">Gợi ý trả lời từ tài liệu</strong>
+                    <span class="ai-suggestion-scenario hidden" id="aiSuggestionScenario"></span>
+                  </div>
+                  <button type="button" class="ai-suggestion-close" id="aiSuggestionClose" title="Đóng gợi ý" aria-label="Đóng gợi ý">✕</button>
+                </div>
+
+                <div class="ai-suggestion-body">
+                  <p class="ai-suggestion-primary" id="aiSuggestionStaffText"></p>
+                  <p class="ai-suggestion-secondary hidden" id="aiSuggestionGuestText"></p>
+                  <div class="ai-suggestion-sources hidden" id="aiSuggestionSources"></div>
+                </div>
+
+                <div class="ai-suggestion-actions">
+                  <button type="button" class="ai-speak-btn" id="aiSuggestionSpeakBtn">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+                    <span id="aiSuggestionSpeakLabel">Phát cho khách</span>
+                  </button>
+                  <button type="button" class="ai-dismiss-btn" id="aiSuggestionDismissBtn">Bỏ qua</button>
+                </div>
+              </div>
             </div>
 
             <!-- Minimal Bottom Hero Mic Dock -->
@@ -302,12 +464,30 @@
               </div>
 
               <div class="dock-center dock-center-minimal">
-                <button type="button" id="startAudioButton" class="mic-orb-btn" disabled aria-label="Bắt đầu dịch">
-                  <span class="mic-orb-ring" aria-hidden="true"></span>
-                  <span class="mic-orb-ring mic-orb-ring-2" aria-hidden="true"></span>
-                  <span class="mic-orb-glyph" aria-hidden="true"></span>
-                </button>
-                <span id="startAudioLabel" class="mic-orb-caption">Bắt đầu dịch (liên tục)</span>
+                <div class="live-pill-dock" id="livePillDock">
+                  <button type="button" id="micMuteDockBtn" class="dock-side-btn dock-side-mic" hidden aria-label="Tắt micro" title="Tắt / bật micro (vẫn giữ phiên đang chạy)">
+                    <svg class="ico-mic-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
+                    <svg class="ico-mic-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="2" x2="22" y1="2" y2="22"/><path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2"/><path d="M5 10v2a7 7 0 0 0 12 5"/><path d="M15 9.34V5a3 3 0 0 0-5.68-1.33"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
+                  </button>
+
+                  <div class="live-pill-wrap">
+                    <span class="pill-outer-halo" id="pillOuterHalo" aria-hidden="true"></span>
+                    <button type="button" id="startAudioButton" class="mic-orb-btn live-aura-pill" disabled aria-label="Bắt đầu dịch">
+                      <span class="pill-aura-layer pill-aura-base" aria-hidden="true"></span>
+                      <span class="pill-aura-layer pill-aura-wave-a" aria-hidden="true"></span>
+                      <span class="pill-aura-layer pill-aura-wave-b" aria-hidden="true"></span>
+                      <span class="pill-idle-mic" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
+                      </span>
+                      <span class="pill-aura-sheen" aria-hidden="true"></span>
+                    </button>
+                  </div>
+
+                  <button type="button" id="stopSessionBtn" class="dock-side-btn dock-side-stop" hidden aria-label="Dừng phiên dịch" title="Dừng phiên dịch">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+                  </button>
+                </div>
+                <span id="startAudioLabel" class="mic-orb-caption" hidden></span>
               </div>
             </section>
           </div>
@@ -470,8 +650,8 @@
       </div>
     </div>
 
-    <!-- Unified Settings Modal (ChatGPT-Style Full 2-Column Design) -->
-    <div class="modal-overlay hidden" id="audioOverlay">
+    <!-- Full-Page Unified Settings View (ChatGPT-Style 2-Column Page) -->
+    <div class="modal-overlay settings-page-view hidden" id="audioOverlay">
       <div class="modal modal-settings cg-settings-modal" role="dialog" aria-labelledby="audioTitle">
         <div class="settings-shell">
           <!-- Left Sidebar Rail (ChatGPT Settings Navigation) -->
@@ -492,7 +672,7 @@
                 <span class="nav-ico nav-ico-mic" aria-hidden="true"></span>
                 <span>Âm thanh &amp; Giọng nói</span>
               </button>
-              <button type="button" class="settings-nav-item" data-settings-tab="general" data-keywords="tong quan che do thoai dich lien tuc push to talk simul tu dong phat am">
+              <button type="button" class="settings-nav-item" data-settings-tab="general" data-keywords="tong quan chi nhanh branch che do thoai dich lien tuc push to talk simul tu dong phat am">
                 <span class="nav-ico nav-ico-general" aria-hidden="true"></span>
                 <span>Tổng quan</span>
               </button>
@@ -506,9 +686,13 @@
               </button>
 
               <div class="settings-nav-group-label">Trí tuệ nhân tạo</div>
-              <button type="button" class="settings-nav-item" data-settings-tab="models" data-keywords="model ai gemini live conversation simul phien ban">
+              <button type="button" class="settings-nav-item" data-settings-tab="models" data-keywords="model ai gemini live conversation simul phien ban che do tro ly">
                 <span class="nav-ico nav-ico-model" aria-hidden="true"></span>
                 <span>Model AI</span>
+              </button>
+              <button type="button" class="settings-nav-item" data-settings-tab="knowledge" data-keywords="kho kien thuc tai lieu tinh huong chi dan hoi dap qa subiz bao hanh one thu nghiem">
+                <span class="nav-ico nav-ico-knowledge" aria-hidden="true"></span>
+                <span>Kho kiến thức</span>
               </button>
             </div>
           </aside>
@@ -632,6 +816,22 @@
                     <p>Cấu hình nhanh cho phiên dịch hội thoại tại quầy hoặc phòng họp</p>
                   </div>
 
+                  <div class="cg-section-heading">Chi nhánh &amp; Đồng bộ kiến thức</div>
+                  <div class="cg-settings-rows">
+                    <div class="cg-setting-row">
+                      <div class="cg-row-info">
+                        <label for="workingBranchSelect">Chi nhánh đang làm việc</label>
+                        <span>Tự động đồng bộ tài liệu, tình huống và thông báo cập nhật riêng của chi nhánh bạn chọn</span>
+                        <span class="audio-subnote" id="workingBranchStatus"></span>
+                      </div>
+                      <div class="cg-row-control cg-control-md">
+                        <select id="workingBranchSelect">
+                          <option value="">Toàn hệ thống (mặc định)</option>
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+
                   <div class="cg-section-heading">Chế độ thoại</div>
                   <div class="mode-radio-grid cg-mode-grid">
                     <button type="button" class="mode-radio-card active" id="modeCardContinuous" aria-pressed="true">
@@ -741,9 +941,6 @@
                       <div class="appearance-row-control appearance-preset-ctrl">
                         <button type="button" class="appearance-mini-btn" id="appearanceResetBtn" title="Đặt lại mặc định" aria-label="Đặt lại giao diện mặc định">
                           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
-                        </button>
-                        <button type="button" class="appearance-mini-btn" id="appearanceCopyBtn" title="Sao chép cấu hình màu" aria-label="Sao chép cấu hình giao diện">
-                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
                         </button>
                         <div class="appearance-select-box">
                           <select id="appearancePresetSelect">
@@ -942,18 +1139,262 @@
                       </div>
                     </div>
                   </div>
+
+                  <div class="cg-section-heading">Chế độ trợ lý hội thoại</div>
+                  <div class="cg-settings-rows">
+                    <div class="cg-setting-row">
+                      <div class="cg-row-info">
+                        <label for="assistantModeSelect">Chế độ mặc định khi hội thoại</label>
+                        <span>Chọn cách AI hỗ trợ trả lời theo tài liệu &amp; tình huống đã huấn luyện</span>
+                      </div>
+                      <div class="cg-row-control cg-control-md">
+                        <select id="assistantModeSelect">
+                          <option value="human">Chế độ 1 — Chỉ người thật</option>
+                          <option value="suggest">Chế độ 2 — Gợi ý AI (bấm phát)</option>
+                          <option value="auto">Chế độ 3 — AI tự trả lời</option>
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+                </section>
+
+                <!-- Tab: Kho kiến thức (Admin Knowledge Base & Scenarios + Right Flow Simulator Panel) -->
+                <section class="settings-pane settings-pane-kb" data-settings-pane="knowledge">
+                  <div class="kb-split-layout" id="kbSplitLayout">
+                    <div class="kb-main-col">
+                      <div class="kb-page-head">
+                        <div class="kb-page-head-row">
+                          <div class="settings-pane-head">
+                            <h3>Kho kiến thức</h3>
+                            <p id="settingsKbStats">Quản lý tài liệu, hỏi–đáp và chỉ dẫn tình huống để AI gợi ý và tự động trả lời chính xác</p>
+                          </div>
+                          <div class="kb-head-btns">
+                            <button type="button" class="cg-pill-btn cg-pill-ghost" id="kbSyncNowBtn" title="Đồng bộ kho kiến thức mới nhất từ trang Quản trị">
+                              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="width:14px;height:14px"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
+                              <span id="kbSyncNowLabel">Đồng bộ</span>
+                            </button>
+                            <button type="button" class="cg-pill-btn kb-sim-toggle-btn" id="kbSimToggleBtn" aria-pressed="true" title="Bật/tắt bảng thử nghiệm luồng bên phải">
+                              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg>
+                              <span>Xem thử</span>
+                            </button>
+                          </div>
+                        </div>
+                        <div class="kb-subtabs" role="tablist" aria-label="Phân khu kho kiến thức">
+                          <button type="button" class="kb-subtab active" data-kb-subtab="docs" role="tab" aria-selected="true">
+                            <span>Tài liệu</span>
+                            <span class="kb-subtab-count" id="kbDocsCountBadge">0</span>
+                          </button>
+                          <button type="button" class="kb-subtab" data-kb-subtab="scenarios" role="tab" aria-selected="false">
+                            <span>Tình huống</span>
+                            <span class="kb-subtab-count" id="kbScenariosCountBadge">0</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <!-- Sub-pane 1: Tài liệu & Hỏi-Đáp -->
+                      <div class="kb-subpane active" data-kb-subpane="docs">
+                        <div class="kb-toolbar">
+                          <div class="kb-search-box">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                            <input type="search" id="kbDocsSearch" placeholder="Tìm trong tất cả tài liệu &amp; hỏi–đáp…" autocomplete="off">
+                          </div>
+                          <select id="kbDocsTypeFilter" class="kb-filter-select" aria-label="Lọc loại tài liệu">
+                            <option value="all">Tất cả loại</option>
+                            <option value="document">Tài liệu văn bản</option>
+                            <option value="qa">Hỏi–Đáp (Q&amp;A)</option>
+                          </select>
+                          <div class="kb-add-menu-wrap" id="kbAddMenuWrap">
+                            <button type="button" class="cg-pill-btn cg-pill-primary kb-add-btn" id="kbAddKnowledgeBtn" aria-haspopup="menu" aria-expanded="false">
+                              <span>+ Thêm kiến thức</span>
+                              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                            </button>
+                            <div class="cg-popover kb-add-popover hidden" id="kbAddMenu" role="menu">
+                              <button type="button" class="cg-menu-item" data-kb-action="new-doc" role="menuitem">
+                                <span class="cg-menu-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><line x1="16" x2="8" y1="13" y2="13"/><line x1="16" x2="8" y1="17" y2="17"/></svg></span>
+                                <span class="cg-menu-text"><strong>Soạn tài liệu</strong><small>Bảng giá, quy trình, chính sách văn bản</small></span>
+                              </button>
+                              <button type="button" class="cg-menu-item" data-kb-action="new-qa" role="menuitem">
+                                <span class="cg-menu-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" x2="12.01" y1="17" y2="17"/></svg></span>
+                                <span class="cg-menu-text"><strong>Thêm Hỏi–Đáp</strong><small>Câu hỏi chính, câu hỏi tương tự &amp; trả lời</small></span>
+                              </button>
+                              <button type="button" class="cg-menu-item" data-kb-action="upload-file" role="menuitem">
+                                <span class="cg-menu-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg></span>
+                                <span class="cg-menu-text"><strong>Tải file lên</strong><small>Hỗ trợ .TXT, .MD, CSV &amp; JSON Subiz</small></span>
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div class="kb-bulk-bar hidden" id="kbDocsBulkBar">
+                          <span class="kb-bulk-count" id="kbDocsBulkCount">Đã chọn 0 mục</span>
+                          <div class="kb-bulk-actions">
+                            <button type="button" class="cg-pill-btn cg-pill-ghost" id="kbDocsBulkClear">Bỏ chọn</button>
+                            <button type="button" class="cg-pill-btn kb-danger-btn" id="kbDocsBulkDelete">Xóa đã chọn</button>
+                          </div>
+                        </div>
+
+                        <div class="kb-table-wrap">
+                          <div class="kb-list-header kb-docs-grid">
+                            <label class="kb-check-cell" title="Chọn tất cả tài liệu đang hiển thị">
+                              <input type="checkbox" class="kb-checkbox" id="kbDocsSelectAll" aria-label="Chọn tất cả tài liệu">
+                            </label>
+                            <span>Tên tài liệu / Câu hỏi</span>
+                            <span>Loại</span>
+                            <span>Kích cỡ</span>
+                            <span>Trạng thái</span>
+                            <span></span>
+                          </div>
+                          <div class="kb-list-body" id="kbDocsList"></div>
+                        </div>
+                      </div>
+
+                      <!-- Sub-pane 2: Xử lý tình huống (Chỉ dẫn) -->
+                      <div class="kb-subpane" data-kb-subpane="scenarios">
+                        <div class="kb-toolbar">
+                          <div class="kb-search-box">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                            <input type="search" id="kbScenariosSearch" placeholder="Tìm tình huống hoặc chỉ dẫn…" autocomplete="off">
+                          </div>
+                          <select id="kbScenariosFilter" class="kb-filter-select" aria-label="Lọc tình huống">
+                            <option value="all">Tất cả tình huống</option>
+                            <option value="topic">Theo chủ đề</option>
+                            <option value="always">Luôn áp dụng</option>
+                            <option value="enabled">Đang bật</option>
+                            <option value="disabled">Đang tắt</option>
+                          </select>
+                          <button type="button" class="cg-pill-btn cg-pill-primary" id="kbAddScenarioBtn">+ Thêm chỉ dẫn</button>
+                        </div>
+
+                        <div class="kb-bulk-bar hidden" id="kbScensBulkBar">
+                          <span class="kb-bulk-count" id="kbScensBulkCount">Đã chọn 0 tình huống</span>
+                          <div class="kb-bulk-actions">
+                            <button type="button" class="cg-pill-btn cg-pill-ghost" id="kbScensBulkClear">Bỏ chọn</button>
+                            <button type="button" class="cg-pill-btn kb-danger-btn" id="kbScensBulkDelete">Xóa đã chọn</button>
+                          </div>
+                        </div>
+
+                        <div class="kb-table-wrap">
+                          <div class="kb-list-header kb-scens-grid">
+                            <label class="kb-check-cell" title="Chọn tất cả tình huống đang hiển thị">
+                              <input type="checkbox" class="kb-checkbox" id="kbScensSelectAll" aria-label="Chọn tất cả tình huống">
+                            </label>
+                            <span>Tên tình huống &amp; phạm vi áp dụng</span>
+                            <span>Kích hoạt</span>
+                            <span>Trạng thái</span>
+                            <span></span>
+                          </div>
+                          <div class="kb-list-body" id="kbScenariosList"></div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <!-- Docked Right Simulator Panel (Multi-turn Flow Tester) -->
+                    <aside class="kb-sim-panel" id="kbSimPanel" aria-label="Thử nghiệm luồng hội thoại">
+                      <div class="kb-sim-head">
+                        <div class="kb-sim-title">
+                          <span class="kb-sim-dot" aria-hidden="true"></span>
+                          <strong>Thử nghiệm luồng</strong>
+                        </div>
+                        <div class="kb-sim-head-actions">
+                          <select id="kbSimLangSelect" class="kb-sim-lang-select" aria-label="Ngôn ngữ khách giả lập">
+                            <option value="en">Khách: EN</option>
+                            <option value="vi">Khách: VI</option>
+                            <option value="ja">Khách: JA</option>
+                            <option value="ko">Khách: KO</option>
+                            <option value="ru">Khách: RU</option>
+                          </select>
+                          <button type="button" class="kb-sim-icon-btn" id="kbSimResetBtn" title="Làm mới hội thoại thử" aria-label="Làm mới hội thoại thử">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+                          </button>
+                          <button type="button" class="kb-sim-icon-btn" id="kbSimCloseBtn" title="Ẩn khung thử nghiệm" aria-label="Ẩn khung thử nghiệm">✕</button>
+                        </div>
+                      </div>
+
+                      <div class="kb-sim-messages" id="kbSimMessages">
+                        <div class="kb-sim-empty">
+                          <strong>Kiểm thử luồng tư vấn nhiều lượt</strong>
+                          <p>Nhập câu hỏi như một khách hàng thực tế để xem tình huống khớp, tài liệu trích dẫn và nghe thử giọng đọc.</p>
+                          <div class="kb-sim-quick-chips">
+                            <button type="button" class="kb-sim-chip" data-sim-prompt="Thay màn hình iPhone 14 Pro Max bao nhiêu tiền?">Giá màn 14 Pro Max?</button>
+                            <button type="button" class="kb-sim-chip" data-sim-prompt="Đến 1E đường 3/2 không thấy cửa hàng">Chi nhánh 1E 3/2?</button>
+                            <button type="button" class="kb-sim-chip" data-sim-prompt="Does replacing the battery lose water resistance?">Mất chống nước?</button>
+                          </div>
+                        </div>
+                      </div>
+
+                      <form class="kb-sim-composer" id="kbSimForm">
+                        <input type="text" id="kbTestInput" class="kb-sim-input" placeholder="Nhập câu hỏi khách hàng…" autocomplete="off">
+                        <button type="submit" id="kbTestRunBtn" class="kb-sim-send-btn" aria-label="Gửi câu hỏi thử">
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>
+                        </button>
+                      </form>
+                    </aside>
+                  </div>
                 </section>
               </div>
             </div>
+          </div>
+        </div>
 
-            <div class="modal-footer cg-settings-footer">
-              <button id="cancelAudio" type="button" class="cg-pill-btn cg-pill-ghost">Đóng</button>
-              <button id="applyAudio" type="button" class="cg-pill-btn cg-pill-primary">Áp dụng &amp; Lưu</button>
+        <!-- Slide-over Editor Drawer for Knowledge Base (Document / Q&A / Upload / Scenario) -->
+        <div class="kb-drawer-backdrop hidden" id="kbDrawerBackdrop">
+          <div class="kb-drawer" id="kbEditorDrawer" role="dialog" aria-labelledby="kbDrawerTitle">
+            <div class="kb-drawer-head">
+              <h4 id="kbDrawerTitle">Soạn tài liệu</h4>
+              <button type="button" class="kb-drawer-close" id="kbDrawerClose" aria-label="Đóng">✕</button>
+            </div>
+            <div class="kb-drawer-body" id="kbDrawerBody"></div>
+            <div class="kb-drawer-foot">
+              <span class="kb-drawer-status" id="kbDrawerStatus"></span>
+              <div class="kb-drawer-foot-actions">
+                <button type="button" class="cg-pill-btn cg-pill-ghost" id="kbDrawerCancel">Hủy</button>
+                <button type="button" class="cg-pill-btn cg-pill-primary" id="kbDrawerSave">Lưu</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Clean In-App Delete Confirmation Dialog -->
+        <div class="kb-confirm-backdrop hidden" id="kbConfirmBackdrop">
+          <div class="kb-confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="kbConfirmTitle" aria-describedby="kbConfirmDesc">
+            <h4 id="kbConfirmTitle">Xác nhận xóa</h4>
+            <p id="kbConfirmDesc"></p>
+            <div class="kb-confirm-actions">
+              <button type="button" class="cg-pill-btn cg-pill-ghost" id="kbConfirmCancel">Hủy</button>
+              <button type="button" class="cg-pill-btn kb-danger-btn" id="kbConfirmOk">Xóa</button>
             </div>
           </div>
         </div>
       </div>
     </div>
+
+    <!-- Personal Change Password Modal -->
+    <div class="kb-confirm-backdrop hidden" id="changePwBackdrop">
+      <div class="kb-confirm-dialog auth-changepw-dialog" role="dialog" aria-modal="true" aria-labelledby="changePwTitle">
+        <div class="auth-modal-head">
+          <h4 id="changePwTitle">Đổi mật khẩu tài khoản</h4>
+          <button type="button" class="kb-drawer-close" id="changePwClose" aria-label="Đóng">✕</button>
+        </div>
+        <form id="changePwForm" class="auth-form" novalidate>
+          <div class="auth-field">
+            <label for="changePwInput1">Mật khẩu mới (tối thiểu 6 ký tự)</label>
+            <input type="password" id="changePwInput1" placeholder="Nhập mật khẩu mới" autocomplete="new-password" required>
+          </div>
+          <div class="auth-field">
+            <label for="changePwInput2">Xác nhận mật khẩu mới</label>
+            <input type="password" id="changePwInput2" placeholder="Nhập lại mật khẩu mới" autocomplete="new-password" required>
+          </div>
+          <div class="auth-modal-status" id="changePwStatus"></div>
+          <div class="kb-confirm-actions">
+            <button type="button" class="cg-pill-btn cg-pill-ghost" id="changePwCancel">Hủy</button>
+            <button type="submit" class="cg-pill-btn cg-pill-primary">Cập nhật mật khẩu</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Bottom-Right Slide-In Flash Error / Alert Stack -->
+    <div class="flash-toast-stack" id="flashToastStack" aria-live="assertive" aria-atomic="false"></div>
 
     <!-- Subtle ambient wave -->
     <div class="ambient-waves" aria-hidden="true">

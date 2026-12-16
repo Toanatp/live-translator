@@ -438,6 +438,7 @@ export function renderConversationMessage(existingEl, msg, options = {}) {
           </div>
           <p class="conv-secondary-text"></p>
         </div>
+        <div class="conv-kb-sources" hidden></div>
       </div>
     `;
 
@@ -458,12 +459,22 @@ export function renderConversationMessage(existingEl, msg, options = {}) {
   const roleBtn = root.querySelector(".conv-role-btn");
   const timeEl = root.querySelector(".conv-time");
 
-  roleIconEl.innerHTML = isStaff ? ICONS.headset : ICONS.user;
-  roleBtn.textContent = isStaff
-    ? "Nhân viên · Bạn"
-    : isGuest
-      ? "Khách hàng"
-      : "Chưa rõ vai trò";
+  roleIconEl.innerHTML = msg.aiAutoReply
+    ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/></svg>'
+    : isStaff
+      ? ICONS.headset
+      : ICONS.user;
+  roleBtn.textContent = msg.aiAutoReply
+    ? "Trợ lý AI · Bảo Hành One"
+    : msg.aiSuggested
+      ? "Nhân viên · Gợi ý AI"
+      : isStaff
+        ? "Nhân viên · Bạn"
+        : isGuest
+          ? "Khách hàng"
+          : "Chưa rõ vai trò";
+  root.classList.toggle("is-ai-reply", Boolean(msg.aiAutoReply));
+  root.classList.toggle("is-ai-suggested", Boolean(msg.aiSuggested));
   roleBtn.disabled = !allowRoleToggle;
   roleBtn.title = allowRoleToggle ? "Nhấn để chuyển vai trò Nhân viên / Khách hàng" : "";
   timeEl.textContent = formatTime(msg.timestamp);
@@ -489,19 +500,27 @@ export function renderConversationMessage(existingEl, msg, options = {}) {
   const replayIcon = isPlaying ? ICONS.soundWave : ICONS.speaker;
 
   if (isStaff) {
-    // Staff: Top = originalText (Staff lang), Bottom = translatedText (Guest lang) + replay
-    primaryTextEl.textContent = msg.originalText || "…";
-    primaryReplayBtn.hidden = true;
+    // Staff (or AI Auto-Reply): Top = originalText (Staff lang), Bottom = translatedText (Guest lang) + replay
+    const staffPrimary = hasOriginal ? msg.originalText : (hasTranslation ? msg.translatedText : "…");
+    primaryTextEl.textContent = staffPrimary;
+    const hideSecondaryBecauseSame = !hasOriginal && hasTranslation;
+    primaryReplayBtn.hidden = !(hideSecondaryBecauseSame && canReplay);
+    if (hideSecondaryBecauseSame) {
+      primaryReplayBtn.innerHTML = replayIcon;
+      primaryReplayBtn.classList.toggle("is-playing", isPlaying);
+    }
 
-    const showSecondary = hasTranslation || isWaitingTranslation;
+    const showSecondary = !hideSecondaryBecauseSame && (hasTranslation || isWaitingTranslation);
     dividerEl.hidden = !showSecondary;
     secondarySection.hidden = !showSecondary;
-    secondaryTagEl.textContent = `${guestTag} · Bản dịch`;
-    secondaryReplayBtn.hidden = !canReplay;
+    secondaryTagEl.textContent = msg.aiAutoReply
+      ? `${guestTag} · AI đã nói`
+      : `${guestTag} · Bản dịch`;
+    secondaryReplayBtn.hidden = !canReplay || hideSecondaryBecauseSame;
     secondaryReplayBtn.innerHTML = replayIcon;
     secondaryReplayBtn.classList.toggle("is-playing", isPlaying);
 
-    if (hasTranslation) {
+    if (hasTranslation && !hideSecondaryBecauseSame) {
       secondaryTextEl.textContent = msg.translatedText;
     } else if (isWaitingTranslation) {
       secondaryTextEl.innerHTML = '<span class="conv-translating-pill">Đang dịch…</span>';
@@ -528,6 +547,24 @@ export function renderConversationMessage(existingEl, msg, options = {}) {
     secondarySection.hidden = !showOriginalBelow;
     secondaryTagEl.textContent = `${guestTag} · Lời nói gốc`;
     secondaryTextEl.textContent = msg.originalText || "";
+  }
+
+  const kbSourcesEl = root.querySelector(".conv-kb-sources");
+  if (kbSourcesEl) {
+    const sources = Array.isArray(msg.kbSources) ? msg.kbSources.filter(Boolean).slice(0, 3) : [];
+    if (sources.length) {
+      kbSourcesEl.hidden = false;
+      kbSourcesEl.innerHTML = "";
+      for (const src of sources) {
+        const chip = document.createElement("span");
+        chip.className = "conv-kb-chip";
+        chip.textContent = src;
+        kbSourcesEl.appendChild(chip);
+      }
+    } else {
+      kbSourcesEl.hidden = true;
+      kbSourcesEl.innerHTML = "";
+    }
   }
 
   return root;

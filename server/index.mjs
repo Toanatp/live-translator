@@ -21,6 +21,9 @@ instance
     console.log(
       `[Live Translator Node Server] Gemini API Key: ${resolveApiKey() ? "configured" : "NOT SET"}`
     );
+    console.log(
+      `[Live Translator Node Server] Supabase Auth: ${instance.auth?.enabled ? "ENABLED" : "DISABLED"}`
+    );
   })
   .catch((err) => {
     console.error("[Live Translator Node Server] Failed to start:", err);

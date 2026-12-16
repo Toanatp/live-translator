@@ -99,3 +99,5 @@ body:not(.guest-view) #captions:empty::before{content:"Hội thoại song ngữ 
 .conv-translating-pill{display:inline-flex;align-items:center;font-size:13.5px;font-weight:600;background:linear-gradient(90deg,#2563eb,#8251d8,#06b6d4,#2563eb);background-size:240% 100%;-webkit-background-clip:text;background-clip:text;color:transparent}
 @media(max-width:680px){.conv-turn{max-width:90%}.conv-card{padding:12px 14px;border-radius:16px}.conv-primary-text{font-size:16px}.conv-secondary-text{font-size:13.5px}}
 .settings label .ms-wrapper{margin-top:4px}
+.guest-brand-logo-img,.guest-hero-logo-img{width:100%;height:100%;object-fit:contain;display:block;border-radius:10px;background:#fff;padding:3px;box-shadow:0 2px 8px rgba(37,99,235,.14)}
+.guest-hero-logo-img{border-radius:18px;padding:6px}

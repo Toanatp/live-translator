@@ -58,6 +58,7 @@
     "@capacitor/core": "^7.4.3",
     "@google/genai": "^3.9.0",
     "@jitsi/rnnoise-wasm": "^0.2.1",
+    "@supabase/supabase-js": "^2.120.1",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^5.1.0",

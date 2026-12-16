@@ -14,7 +14,7 @@ let baseUrl;
 let wsBase;
 
 test.before(async () => {
-  srv = createLiveTranslatorServer({ dbPath });
+  srv = createLiveTranslatorServer({ dbPath, authEnabled: false });
   const { port } = await srv.start(0, "127.0.0.1");
   baseUrl = `http://127.0.0.1:${port}`;
   wsBase = `ws://127.0.0.1:${port}`;

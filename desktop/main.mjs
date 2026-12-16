@@ -38,7 +38,11 @@ const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
 } else {
-  app.on("second-instance", () => {
+  app.on("second-instance", (_event, argv) => {
+    const deepLink = (argv || []).find((arg) => typeof arg === "string" && arg.startsWith("livetranslator://"));
+    if (deepLink) {
+      forwardAuthCallbackToRenderer(deepLink);
+    }
     if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.show();
@@ -47,9 +51,27 @@ if (!gotLock) {
   });
 }
 
+function forwardAuthCallbackToRenderer(callbackUrl) {
+  if (!mainWindow || !callbackUrl) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+  mainWindow.webContents.send("lt:auth-callback", callbackUrl);
+}
+
+app.on("open-url", (event, url) => {
+  event.preventDefault();
+  if (url && url.startsWith("livetranslator://")) {
+    forwardAuthCallbackToRenderer(url);
+  }
+});
+
 async function startEmbeddedBackend() {
   const staticDir = path.join(__dirname, "..", "app", "static");
-  backend = createLiveTranslatorServer({ staticDir });
+  backend = createLiveTranslatorServer({
+    staticDir,
+    onDesktopAuthCallback: (callbackUrl) => forwardAuthCallbackToRenderer(callbackUrl),
+  });
   const preferredPort = Number(process.env.PORT || 8000);
   try {
     const res = await backend.start(preferredPort, "0.0.0.0");
@@ -182,7 +204,20 @@ ipcMain.handle("lt:server-info", () => ({
   isPackaged: app.isPackaged,
 }));
 
+ipcMain.handle("lt:open-external-auth", async (_event, authUrl) => {
+  if (typeof authUrl === "string" && (authUrl.startsWith("https://") || authUrl.startsWith("http://"))) {
+    await shell.openExternal(authUrl);
+    return { ok: true };
+  }
+  return { ok: false };
+});
+
 app.whenReady().then(async () => {
+  try {
+    app.setAsDefaultProtocolClient("livetranslator");
+  } catch {
+    // ignore in non-packaged dev environments
+  }
   configurePermissions();
   await startEmbeddedBackend();
   createWindow();

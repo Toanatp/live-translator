@@ -1,0 +1,10 @@
+{
+  "name": "live-translator-admin",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Live Translator Admin Portal — User & Access Management on Vercel + Supabase",
+  "dependencies": {
+    "@supabase/supabase-js": "^2.49.4"
+  }
+}

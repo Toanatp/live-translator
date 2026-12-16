@@ -29,6 +29,12 @@ import {
   simulLanguageCode,
   simulSupportsGlossary,
 } from "./agent.mjs";
+import {
+  KB_TOOL_DECLARATIONS,
+  buildAutoReplyInstruction,
+  resolveAssistantMode,
+} from "./knowledge-base.mjs";
+import { classifyGeminiError } from "./key-pool.mjs";
 
 const MAX_GLOSSARY_ENTRIES = 1000;
 const SETUP_TIMEOUT_MS = 5000;
@@ -80,6 +86,7 @@ function parseSetup(raw) {
       manualVad: false,
       lockedGuestLang: null,
       initialGuestLang: null,
+      assistantMode: "human",
     };
   }
 
@@ -106,6 +113,7 @@ function parseSetup(raw) {
     manualVad: data.manualVad === true,
     lockedGuestLang: resolveKnownLang(data.lockedGuestLang),
     initialGuestLang: resolveKnownLang(data.initialGuestLang),
+    assistantMode: resolveAssistantMode(data.assistantMode),
   };
 }
 
@@ -238,7 +246,18 @@ const TYPED_TEXT_SUFFIX =
   "Apply the same language rules to them as to spoken utterances, " +
   "and output only their translation.";
 
-export async function handleLiveWebSocket(ws, queryParams, getGenAiClient) {
+export async function handleLiveWebSocket(
+  ws,
+  queryParams,
+  getGenAiClient,
+  knowledgeBase = null,
+  poolCtx = {}
+) {
+  const { keyPool = null, authToken = "" } = poolCtx || {};
+  let activeLease = null;
+  const failedKeyIds = new Set();
+  const recentTurns = []; // Rolling last 8 turns to preserve context across key failover
+  const MAX_CONTEXT_TURNS = 8;
   const source = queryParams.get("source") || "en";
   const target = queryParams.get("target") || "ja";
   const simul = queryParams.get("simul") === "true";
@@ -264,6 +283,8 @@ export async function handleLiveWebSocket(ws, queryParams, getGenAiClient) {
   const styleGuidance = setup.professionalStyle ? PROFESSIONAL_TRANSLATION_GUIDANCE : "";
   const pausePreset = setup.pausePreset || DEFAULT_PAUSE_PRESET;
   const manualVad = Boolean(setup.manualVad && !simul);
+  const assistantMode = !simul && convo ? setup.assistantMode : "human";
+  const kbAutoReply = Boolean(assistantMode === "auto" && knowledgeBase && knowledgeBase.isLoaded());
   let pttActive = false;
 
   const displayPairs = buildDisplayMap(
@@ -290,7 +311,7 @@ export async function handleLiveWebSocket(ws, queryParams, getGenAiClient) {
       ? setup.initialGuestLang
       : null);
 
-  const trackGuestLanguage = autoConvo && !lockedGuestLang;
+  const trackGuestLanguage = autoConvo && !lockedGuestLang && !kbAutoReply;
   let guestReplyLang = lastGuestLang || (baseLang === "en" ? "vi" : "en");
   let nextGuestTurn = 0;
   let lastConfirmedGuestTurn = 0;
@@ -323,6 +344,19 @@ export async function handleLiveWebSocket(ws, queryParams, getGenAiClient) {
   );
 
   function currentSystemInstruction() {
+    if (kbAutoReply) {
+      const staffCode = autoConvo ? baseLang : source;
+      const guestCode = autoConvo
+        ? lastGuestLang || (baseLang === "en" ? "vi" : "en")
+        : target;
+      return buildAutoReplyInstruction({
+        staffLangName: LANGUAGES[staffCode] || staffCode,
+        guestLangName: LANGUAGES[guestCode] || guestCode,
+        autoDetect: autoConvo,
+        kb: knowledgeBase,
+        glossaryEntries: glossaryEntries !== null ? glossaryEntries : loadDefaultGlossary(),
+      });
+    }
     if (simul || !autoConvo) return staticInstruction;
     if (lockedGuestLang) {
       return (
@@ -390,6 +424,20 @@ export async function handleLiveWebSocket(ws, queryParams, getGenAiClient) {
       };
     }
     let sysInstr = currentSystemInstruction();
+    if (recentTurns.length && sysInstr) {
+      const ctxLines = recentTurns
+        .map((t) =>
+          [t.input ? `User: ${t.input}` : "", t.output ? `Assistant/Translation: ${t.output}` : ""]
+            .filter(Boolean)
+            .join(" | ")
+        )
+        .filter(Boolean)
+        .join("\n");
+      if (ctxLines) {
+        sysInstr =
+          `${sysInstr}\n\n[Recent Conversation Context — continue seamlessly from this context without repeating previous answers:]\n${ctxLines}`;
+      }
+    }
     if (simul) {
       config.translationConfig = {
         targetLanguageCode: targetCode,
@@ -404,6 +452,9 @@ export async function handleLiveWebSocket(ws, queryParams, getGenAiClient) {
       }
       if (sysInstr) {
         config.systemInstruction = { parts: [{ text: sysInstr }] };
+      }
+      if (kbAutoReply) {
+        config.tools = KB_TOOL_DECLARATIONS;
       }
       if (manualVad) {
         config.realtimeInputConfig = {
@@ -481,10 +532,23 @@ export async function handleLiveWebSocket(ws, queryParams, getGenAiClient) {
 
   async function openLiveSession(replayFromTs = null) {
     if (closed) return;
-    const ai = getGenAiClient();
+    let ai = null;
+    if (keyPool) {
+      if (!activeLease || (activeLease.keyId && failedKeyIds.has(activeLease.keyId))) {
+        activeLease = await keyPool.leaseKey("live", authToken, {
+          excludeKeyIds: Array.from(failedKeyIds),
+        });
+      }
+      if (activeLease?.apiKey) {
+        ai = keyPool.getGenAiClientForKey(activeLease.apiKey);
+      }
+    }
+    if (!ai) {
+      ai = getGenAiClient();
+    }
     if (!ai) {
       sendJson({
-        textError: "Chưa cấu hình Google API Key. Vào Cài đặt để nhập khóa API.",
+        textError: "Chưa cấu hình Google API Key. Vào trang Quản trị để thêm API Key vào kho.",
         author: AUTHOR,
       });
       return;
@@ -492,9 +556,12 @@ export async function handleLiveWebSocket(ws, queryParams, getGenAiClient) {
 
     let turnInputCommitted = [];
     let turnInputPartial = [];
+    let turnOutputAccum = "";
     let languageWeights = new Map();
     let goAwaySeen = false;
+    let awaitingToolAnswer = false;
     let sessionRef = null;
+    let lastUpstreamErr = "";
 
     try {
       const sess = await ai.live.connect({
@@ -507,30 +574,89 @@ export async function handleLiveWebSocket(ws, queryParams, getGenAiClient) {
               goAwaySeen = true;
               return;
             }
+            if (kbAutoReply && msg && msg.toolCall && Array.isArray(msg.toolCall.functionCalls)) {
+              const responses = [];
+              for (const call of msg.toolCall.functionCalls) {
+                if (call.name === "search_knowledge_base") {
+                  const query = String((call.args && call.args.query) || "").trim();
+                  const result = knowledgeBase.search(query, { topDocs: 4, topScenarios: 2 });
+                  sendJson({
+                    kbLookup: {
+                      query,
+                      docs: result.docs.map((d) => ({ title: d.title, kind: d.kind, score: d.score })),
+                      scenarios: result.scenarios.map((s) => ({
+                        name: s.name,
+                        escalateToHuman: s.escalateToHuman,
+                      })),
+                    },
+                    author: AUTHOR,
+                  });
+                  responses.push({
+                    id: call.id,
+                    name: call.name,
+                    response: { output: result },
+                  });
+                } else {
+                  responses.push({
+                    id: call.id,
+                    name: call.name,
+                    response: { error: `Unknown tool: ${call.name}` },
+                  });
+                }
+              }
+              if (responses.length && sessionRef) {
+                awaitingToolAnswer = true;
+                try {
+                  sessionRef.sendToolResponse({ functionResponses: responses });
+                } catch (err) {
+                  awaitingToolAnswer = false;
+                  console.warn("[LiveWS] sendToolResponse error:", err && err.message ? err.message : err);
+                }
+              }
+              return;
+            }
             const envelope = envelopeFrom(msg);
             if (!envelope) return;
 
+            // Suppress the empty turnComplete that Gemini Live emits right after a toolCall
+            // before it starts streaming the actual spoken answer.
+            if (awaitingToolAnswer) {
+              const hasOutput = Boolean(
+                envelope.content || (envelope.outputTranscription && envelope.outputTranscription.text)
+              );
+              if (hasOutput) {
+                awaitingToolAnswer = false;
+              } else if (envelope.turnComplete && !envelope.inputTranscription) {
+                return;
+              }
+            }
+
             const it = envelope.inputTranscription;
-            if (trackGuestLanguage && it && it.text) {
+            if (it && it.text) {
               if (it.finished) {
                 turnInputCommitted.push(it.text);
                 turnInputPartial = [];
               } else {
                 turnInputPartial.push(it.text);
               }
-              const rawCode =
-                msg.serverContent &&
-                msg.serverContent.inputTranscription &&
-                msg.serverContent.inputTranscription.languageCode;
-              const norm = normalizeLanguageCode(rawCode);
-              if (norm) {
-                languageWeights.set(norm, (languageWeights.get(norm) || 0) + it.text.length);
+              if (trackGuestLanguage) {
+                const rawCode =
+                  msg.serverContent &&
+                  msg.serverContent.inputTranscription &&
+                  msg.serverContent.inputTranscription.languageCode;
+                const norm = normalizeLanguageCode(rawCode);
+                if (norm) {
+                  languageWeights.set(norm, (languageWeights.get(norm) || 0) + it.text.length);
+                }
               }
             }
 
             let ot = envelope.outputTranscription;
             if (ot && ot.text && displayPairs.length) {
               ot.text = ot.finished ? rewriter.supersede(ot.text) : rewriter.feed(ot.text);
+            }
+            if (ot && ot.text) {
+              turnOutputAccum = ot.finished ? ot.text : turnOutputAccum + ot.text;
             }
             if ((envelope.turnComplete || envelope.interrupted) && displayPairs.length) {
               const tail = rewriter.flush();
@@ -540,29 +666,42 @@ export async function handleLiveWebSocket(ws, queryParams, getGenAiClient) {
                   envelope.outputTranscription = ot;
                 }
                 ot.text = (ot.text || "") + tail;
+                turnOutputAccum += tail;
               }
             }
 
             if (envelope.interrupted) {
               turnInputCommitted = [];
               turnInputPartial = [];
+              turnOutputAccum = "";
               languageWeights.clear();
-            } else if (envelope.turnComplete && trackGuestLanguage) {
+            } else if (envelope.turnComplete) {
               const utterance = [...turnInputCommitted, turnInputPartial.join("")].join(" ").trim();
-              let bestHint = null;
-              let bestWeight = 0;
-              for (const [k, w] of languageWeights.entries()) {
-                if (w > bestWeight) {
-                  bestWeight = w;
-                  bestHint = k;
-                }
+              const outStr = turnOutputAccum.trim();
+              if (utterance || outStr) {
+                recentTurns.push({ input: utterance.slice(0, 240), output: outStr.slice(0, 240) });
+                while (recentTurns.length > MAX_CONTEXT_TURNS) recentTurns.shift();
               }
-              turnInputCommitted = [];
-              turnInputPartial = [];
-              languageWeights.clear();
-              if (utterance) {
-                nextGuestTurn += 1;
-                updateGuestLang(nextGuestTurn, Date.now(), utterance, bestHint);
+              turnOutputAccum = "";
+              if (trackGuestLanguage) {
+                let bestHint = null;
+                let bestWeight = 0;
+                for (const [k, w] of languageWeights.entries()) {
+                  if (w > bestWeight) {
+                    bestWeight = w;
+                    bestHint = k;
+                  }
+                }
+                turnInputCommitted = [];
+                turnInputPartial = [];
+                languageWeights.clear();
+                if (utterance) {
+                  nextGuestTurn += 1;
+                  updateGuestLang(nextGuestTurn, Date.now(), utterance, bestHint);
+                }
+              } else {
+                turnInputCommitted = [];
+                turnInputPartial = [];
               }
             }
 
@@ -573,11 +712,30 @@ export async function handleLiveWebSocket(ws, queryParams, getGenAiClient) {
             }
           },
           onerror: (err) => {
-            console.warn("[LiveWS] upstream error:", err && err.message ? err.message : err);
+            lastUpstreamErr = err && err.message ? err.message : String(err || "");
+            console.warn("[LiveWS] upstream error:", lastUpstreamErr);
           },
-          onclose: () => {
+          onclose: async (evt) => {
             if (closed || rotating || currentSession !== sessionRef) return;
             currentSession = null;
+            const reason = String((evt && evt.reason) || lastUpstreamErr || "");
+            const info = classifyGeminiError(reason);
+            if (info.isKeyError && keyPool && activeLease?.keyId) {
+              failedKeyIds.add(activeLease.keyId);
+              const nextLease = await keyPool.reportAndFailover(
+                activeLease,
+                "live",
+                authToken,
+                reason,
+                Array.from(failedKeyIds)
+              );
+              if (nextLease) {
+                activeLease = nextLease;
+                retryBackoff = RETRY_BACKOFF_INIT_MS;
+                scheduleReconnect(Date.now());
+                return;
+              }
+            }
             scheduleReconnect(Date.now());
           },
         },
@@ -611,7 +769,32 @@ export async function handleLiveWebSocket(ws, queryParams, getGenAiClient) {
         sendJson({ dualReady: true, author: AUTHOR });
       }
     } catch (err) {
-      console.warn("[LiveWS] failed to connect:", err && err.message ? err.message : err);
+      const errMsg = err && err.message ? err.message : String(err);
+      console.warn("[LiveWS] failed to connect:", errMsg);
+      const info = classifyGeminiError(err);
+      if (info.isKeyError && keyPool && activeLease?.keyId) {
+        failedKeyIds.add(activeLease.keyId);
+        const nextLease = await keyPool.reportAndFailover(
+          activeLease,
+          "live",
+          authToken,
+          err,
+          Array.from(failedKeyIds)
+        );
+        if (nextLease) {
+          activeLease = nextLease;
+          retryBackoff = RETRY_BACKOFF_INIT_MS;
+          scheduleReconnect(replayFromTs);
+          return;
+        }
+      }
+      if (/quota|1011/i.test(errMsg)) {
+        sendJson({
+          textError: "Tạm chạm giới hạn kết nối Gemini Live (quota). Hệ thống sẽ tự kết nối lại sau 15 giây…",
+          author: AUTHOR,
+        });
+        retryBackoff = Math.max(retryBackoff, 15000);
+      }
       scheduleReconnect();
     }
   }
@@ -619,7 +802,7 @@ export async function handleLiveWebSocket(ws, queryParams, getGenAiClient) {
   function scheduleReconnect(replayFromTs = null) {
     if (closed || reconnectTimer) return;
     const wait = retryBackoff;
-    retryBackoff = Math.min(retryBackoff * 2, RETRY_BACKOFF_MAX_MS);
+    retryBackoff = Math.min(retryBackoff * 2, Math.max(RETRY_BACKOFF_MAX_MS, wait));
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
       openLiveSession(replayFromTs);
